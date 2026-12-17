@@ -55,13 +55,14 @@ df -h .
 clang --print-targets | grep -w bpf
 ./scripts/feeds update -a
 ./scripts/feeds install -a
-# Use the three SR1010 variants, never the identically named feed package.
-apps_rev=afe105b40cff71edca8ab6e033b756c533a548a3
+# Pin the three portable LuCI packages together, ahead of namesakes in feeds.
+apps_rev=76ed2baa9d6d6218e404b617e12dd463688616d8
 apps="$base/luci-apps"
 git init -q "$apps"
 git -C "$apps" fetch --depth=1 https://github.com/666dmw/luci-apps.git "$apps_rev"
 git -C "$apps" checkout -q --detach FETCH_HEAD
 test "$(git -C "$apps" rev-parse HEAD)" = "$apps_rev"
+(cd "$apps" && bash tests/router.sh)
 mkdir -p package/local
 for pkg in luci-app-waninfo luci-app-netspeedtest luci-app-xlnetacc; do
   test -s "$apps/$pkg/Makefile"
@@ -82,6 +83,14 @@ while read -r kind feed url; do
   echo "$feed $actual" >> "$base/revisions.txt"
   [[ "$url" != *'^'* || "${url##*^}" == "$actual" ]] || exit 1
 done < feeds.conf.default
+# The full kmod feed includes packages outside the default SR1010 image.
+# Linux 7.3 builds polynomial under lib/math, and platform_driver has .remove.
+# Scope compatibility edits to this build checkout and this kernel series.
+if grep -qx 'KERNEL_PATCHVER:=7.3' target/linux/zte/Makefile; then
+  sed -i 's|/lib/polynomial\.ko|/lib/math/polynomial.ko|g' package/kernel/linux/modules/hwmon.mk
+  sed -i 's/\.remove_new[[:space:]]*=[[:space:]]*ubootenv_remove,/.remove = ubootenv_remove,/' \
+    package/kernel/ubootenv-nvram/src/ubootenv-nvram.c
+fi
 # Keep the userspace library needed by builds that pull in libatm.
 # Linux 7.3 removed UAPI headers for the legacy ATM test tools.
 python3 - <<'PY'

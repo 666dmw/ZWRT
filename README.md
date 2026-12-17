@@ -307,6 +307,7 @@ dmesg | grep -Ei 'zx27913|npu|ppu|pon|woe|fnoffload|warn|bug|oops|panic' | tail 
 > 仅适用于仍保留 A/B 双槽的 SR1010（`zte_zxslc-sr1010`）。合并单槽的 `sr1010-max` 请勿使用。升级可能覆盖另一槽的原厂系统。固件未经实机验证，请先备份并核对槽位。
 
 - 默认 LAN 为 `192.168.2.1`，ZRAM 为 128 MiB。保留 NPU、Smart SQM、mwan3、FlowProxy、ZTE Mesh、Argon、LXC、dae、nlbwmon、SmartDNS、微信推送、WOL、DDNS、UPnP、WAN 信息、迅雷快鸟和测速。未选 Prism、Docker、SMB。双 WAN 和代理规则需自行配置。
+- 快鸟、网速测试和 WAN 线路信息统一取自 [666dmw/luci-apps](https://github.com/666dmw/luci-apps)。[构建脚本](scripts/sr1010-full.sh) 用 `apps_rev` 固定提交，编译前先模拟检查快鸟启停和双线切换。WAN 线路信息支持自选两个 IPv4 接口。应用主备方案会替换现有 mwan3 配置，请先备份。
 - 每天北京时间 05:23 计划检查 `fxfall/ZWRT@next`。有更新时合并并编译，遇到冲突停止。修改定制配置、脚本或工作流也会触发构建。手动重试可在 Actions 里选择 **SR1010 Full Dual → Run workflow**。
 - 发布前检查机型、镜像大小、软件清单和模块索引。下载同版 `.bin` 与 `SHA256SUMS` 核对。OTA 指向 `666dmw/ZWRT`，仅检查更新，安装由用户确认。
 - 每次发布使用独立的 `kmods-运行编号-尝试次数` 标签保存同次编译的 APK 和索引。固件内的 `/etc/apk/repositories.d/sr1010.list` 指向对应版本。可用 `apk update` 更新索引。网络受限时可解压附件 `zx279133-packages.tar.gz`，通过局域网 HTTP 提供 `packages/packages.adb` 和同目录的 APK。请勿混用其他构建的模块或关闭签名校验。
