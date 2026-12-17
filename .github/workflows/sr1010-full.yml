@@ -1,0 +1,138 @@
+name: SR1010 Full Dual
+on:
+  push:
+    branches:
+      - next
+    paths:
+      - .github/workflows/sr1010-full.yml
+      - configs/full.config
+      - scripts/sr1010-full.sh
+  workflow_dispatch: {}
+  schedule:
+    - cron: 23 21 * * *
+permissions:
+  contents: read
+jobs:
+  sync:
+    if: github.repository == '666dmw/ZWRT' && github.ref == 'refs/heads/next'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      rev: ${{ steps.sync.outputs.rev }}
+      head: ${{ steps.sync.outputs.head }}
+      changed: ${{ steps.sync.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: next
+          fetch-depth: 0
+      - id: sync
+        run: |-
+          set -euo pipefail
+          git fetch --no-tags https://github.com/fxfall/ZWRT.git refs/heads/next
+          rev=$(git rev-parse FETCH_HEAD)
+          changed=false
+          if ! git merge-base --is-ancestor "$rev" HEAD; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git merge --no-ff --no-edit "$rev"
+            git push origin HEAD:next
+            changed=true
+          fi
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 4G
+      UPSTREAM_REV: ${{ needs.sync.outputs.rev }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.sync.outputs.head }}
+          path: zwrt
+      - name: Prepare Ubuntu runner
+        run: |
+          set -eu
+          if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          fi
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext gcc-multilib g++-multilib git gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd ca-certificates python3-setuptools libtool-bin python3-venv zip bc openssl xz-utils jq dwarves libdw-dev libzstd-dev libcap-dev libseccomp-dev
+          df -h .
+      - uses: actions/cache@v4
+        with:
+          path: |-
+            zwrt/.ccache
+            zwrt/dl
+          key: sr1010-full-${{ hashFiles('zwrt/configs/full.config') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |-
+            sr1010-full-${{ hashFiles('zwrt/configs/full.config') }}-
+            sr1010-full-
+      - name: Configure SR1010 dual slot and build
+        run: |-
+          set -euo pipefail
+          mkdir -p configs
+          cp zwrt/configs/full.config configs/
+          bash zwrt/scripts/sr1010-full.sh 2>&1 | tee build.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: diagnostics
+          path: |-
+            build.log
+            options.txt
+            revisions.txt
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SR1010-Full
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+    needs: sync
+    if: github.event_name != 'schedule' || needs.sync.outputs.changed == 'true'
+  release:
+    needs:
+      - sync
+      - build
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SR1010-Full
+          path: artifacts
+      - name: Publish signed kmod repository and verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.sync.outputs.head }}
+        run: |-
+          set -euo pipefail
+          id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          (cd artifacts && sha256sum -c SHA256SUMS)
+          mkdir feed
+          tar -xzf artifacts/zx279133-packages.tar.gz -C feed --no-same-owner
+          cd feed
+          test -s packages/packages.adb
+          git init -q
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f packages/packages.adb 'packages/*.apk'
+          git commit -qm "SR1010 modules $id"
+          git -c credential.helper='!gh auth git-credential' push "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/tags/kmods-$id"
+          cd ../artifacts
+          url=$(cat sr1010.list)
+          test "$url" = "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/kmods-$id/packages/packages.adb"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 "$url" -o ../published.adb
+          cmp ../published.adb ../feed/packages/packages.adb
+          gh release create "sr1010-full-$id" --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --latest --title "SR1010 Full Dual · #$GITHUB_RUN_NUMBER" --notes "仅适用 SR1010 原厂双槽布局。未实机验证，勿用于合并单槽。升级可能覆盖另一槽。对应 kmod 源 $url" ./*
+concurrency:
+  group: sr1010-full-next
+  cancel-in-progress: false

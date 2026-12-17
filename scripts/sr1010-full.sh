@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+rev=$UPSTREAM_REV
+id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+version="r${GITHUB_RUN_ID}-${rev:0:10}"
+base=$(pwd)
+out=$base/artifacts
+required=(luci-theme-argon luci-app-lxc lxc luci-app-dae dae nlbwmon zte-fwslot zte-sr1010-shared-overlay luci-app-zte-fwslot kmod-zte-npu kmod-zte-fnoffload kmod-zte-rtl8372n luci-app-zte-sqm luci-app-cpufreq luci-app-zte-mesh luci-app-flowproxy mwan3 luci-app-mwan3 luci-app-upnp luci-app-ddns luci-app-nlbwmon iperf3 smartdns luci-app-smartdns luci-app-waninfo luci-app-wol luci-app-wechatpush luci-app-netspeedtest luci-app-xlnetacc zram-swap kmod-zram fwupdate luci-app-fwupdate)
+check_image() {
+  local dir=bin/targets/zte/zx279133 name
+  shopt -s nullglob
+  local bins=("$dir"/*-zte_zxslc-sr1010-squashfs-sysupgrade.bin)
+  local manifests=("$dir"/*.manifest)
+  local wrong=("$dir"/*sr1010-max*.bin)
+  [[ ${#bins[@]} == 1 && ${#wrong[@]} == 0 && ${#manifests[@]} == 1 ]] || { echo 'Wrong device, layout or manifest count'; return 1; }
+  [[ -s ${bins[0]} && $(stat -c %s "${bins[0]}") -lt 41812501 ]] || return 1
+  for name in "${required[@]}"; do
+    grep -E "^${name} - " "${manifests[0]}" || { echo "Missing $name"; return 1; }
+  done
+  if grep -E '^(luci-app-passwall|prism|luci-app-prism|dockerd|docker|ksmbd-server|samba4-server) - ' "${manifests[0]}"; then return 1; fi
+  mkdir "$out"
+  cp "${bins[0]}" "$out/sr1010-dual-$version.bin"
+  cp "${manifests[0]}" "$base/revisions.txt" "$base/options.txt" "$out/"
+  find bin -type f \( -name 'luci-app-flowproxy-*.apk' -o -name 'luci-i18n-flowproxy-zh-cn-*.apk' \) -exec cp {} "$out/" \;
+  local flow=("$out"/luci-app-flowproxy-*.apk)
+  [[ ${#flow[@]} == 1 && -s ${flow[0]} ]]
+  test -s "$dir/packages/packages.adb"
+  local modules=("$dir"/packages/kmod-*.apk)
+  (( ${#modules[@]} > 100 )) || { echo 'Incomplete kmod collection'; exit 1; }
+  staging_dir/host/bin/apk adbdump --format json "$dir/packages/packages.adb" > "$base/index.json"
+  grep -q 'kmod-zram' "$base/index.json"
+  tar -czf "$out/zx279133-packages.tar.gz" -C "$dir" packages
+  cp "$base/configs/full.config" "$out/"
+  cp "files/etc/apk/repositories.d/sr1010.list" "$out/"
+  (cd "$out"; sha256sum -- * > SHA256SUMS; sha256sum -c SHA256SUMS)
+}
+cd zwrt
+printf '%s\n' "$version" > version
+test "$(./scripts/getver.sh)" = "$version"
+mkdir -p files/etc/apk/repositories.d files/etc/uci-defaults
+printf 'https://raw.githubusercontent.com/%s/kmods-%s/packages/packages.adb\n' "$GITHUB_REPOSITORY" "$id" > files/etc/apk/repositories.d/sr1010.list
+sed -i "s|cnjn/immortalwrt|$GITHUB_REPOSITORY|g" package/utils/fwupdate/files/fwupdate.{config,uc}
+cat > files/etc/uci-defaults/99-sr1010-full <<'INIT'
+#!/bin/sh
+uci set system.@system[0].zram_size_mb='128'
+uci commit system
+uci set fwupdate.main.repo='666dmw/ZWRT'
+uci commit fwupdate
+exit 0
+INIT
+chmod +x files/etc/uci-defaults/99-sr1010-full
+test -f target/linux/zte/image/routers.mk
+df -h .
+clang --print-targets | grep -w bpf
+./scripts/feeds update -a
+./scripts/feeds install -a
+echo "ZWRT $rev" > "$base/revisions.txt"
+while read -r kind feed url; do
+  [[ "$kind" == src-git ]] || continue
+  actual=$(git -C "feeds/$feed" rev-parse HEAD)
+  echo "$feed $actual" >> "$base/revisions.txt"
+  [[ "$url" != *'^'* || "${url##*^}" == "$actual" ]] || exit 1
+done < feeds.conf.default
+# Keep the userspace library needed by builds that pull in libatm.
+# Linux 7.3 removed UAPI headers for the legacy ATM test tools.
+python3 - <<'PY'
+from pathlib import Path
+p=Path("package/network/utils/linux-atm/Makefile")
+s=p.read_text()
+needle='\t$(call Build/Configure/Default)'
+assert s.count(needle)==1
+p.write_text(s.replace(needle,needle+"""\n\tprintf '\\nSUBDIRS := include lib\\n' >> $(PKG_BUILD_DIR)/src/Makefile"""))
+PY
+cp "$base/configs/full.config" .config
+# Argon 3 bundles its own settings page.
+test -s feeds/luci/themes/luci-theme-argon/root/usr/share/luci/menu.d/luci-app-argon-config.json
+make defconfig
+grep -Fx CONFIG_ALL_KMODS=y .config
+grep -Fx CONFIG_SIGNED_PACKAGES=y .config
+grep -Fx CONFIG_KERNEL_DEBUG_INFO_BTF=y .config
+grep -Fx CONFIG_KERNEL_BPF_EVENTS=y .config
+grep -Fx CONFIG_TARGET_zte_zx279133_DEVICE_zte_zxslc-sr1010=y .config
+grep -Fx CONFIG_TARGET_ROOTFS_SQUASHFS=y .config
+grep -Fx 'CONFIG_TARGET_PREINIT_IP="192.168.2.1"' .config
+grep -Fx CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT=y .config
+if grep -E 'sr1010-max=y|^CONFIG_PACKAGE_(atm-.*|br2684ctl)=[ym]' .config; then exit 1; fi
+missing=0
+for name in "${required[@]}"; do
+  grep -Fx "CONFIG_PACKAGE_$name=y" .config || { echo "::error::Missing $name"; missing=1; }
+done
+test "$missing" = 0
+for name in luci-app-wechatpush luci-theme-argon luci-app-xlnetacc luci-app-netspeedtest; do
+  if grep -Fxq "CONFIG_PACKAGE_$name=y" .config; then echo "$name selected"; else echo "$name not selected"; fi
+done | tee "$base/options.txt"
+jobs=$(nproc)
+if ((jobs>8)); then jobs=8; fi
+make -j6 download || make -j1 V=s download
+make -j"$jobs" || make -j1 V=s
+grep -F "$version" build_dir/target-*/root-*/etc/openwrt_release
+check_image
