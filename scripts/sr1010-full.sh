@@ -55,7 +55,26 @@ df -h .
 clang --print-targets | grep -w bpf
 ./scripts/feeds update -a
 ./scripts/feeds install -a
+# Use the two SR1010 variants, never the identically named feed package.
+apps_rev=8aba3f3143f0c3a2349a477fdd8dad4fa8ca75a7
+apps="$base/luci-apps"
+git init -q "$apps"
+git -C "$apps" fetch --depth=1 https://github.com/666dmw/luci-apps.git "$apps_rev"
+git -C "$apps" checkout -q --detach FETCH_HEAD
+test "$(git -C "$apps" rev-parse HEAD)" = "$apps_rev"
+for pkg in luci-app-netspeedtest luci-app-xlnetacc; do
+  test -s "$apps/$pkg/Makefile"
+  for link in package/feeds/*/"$pkg"; do
+    if [[ -L "$link" ]]; then unlink "$link"; fi
+  done
+  test ! -e "package/local/$pkg"
+  cp -a "$apps/$pkg" "package/local/$pkg"
+done
+test -s package/local/luci-app-waninfo/Makefile
+test -s package/local/luci-app-netspeedtest/files/usr/libexec/rpcd/luci.netspeedtest
+test -s package/local/luci-app-xlnetacc/files/root/usr/bin/xlnetacc-srcrule
 echo "ZWRT $rev" > "$base/revisions.txt"
+echo "666dmw/luci-apps $apps_rev" >> "$base/revisions.txt"
 while read -r kind feed url; do
   [[ "$kind" == src-git ]] || continue
   actual=$(git -C "feeds/$feed" rev-parse HEAD)
@@ -76,6 +95,9 @@ cp "$base/configs/full.config" .config
 # Argon 3 bundles its own settings page.
 test -s feeds/luci/themes/luci-theme-argon/root/usr/share/luci/menu.d/luci-app-argon-config.json
 make defconfig
+for pkg in luci-app-waninfo luci-app-netspeedtest luci-app-xlnetacc; do
+  grep -E "^Source-Makefile: (.*\/)?local/$pkg/Makefile$" tmp/.packageinfo
+done
 grep -Fx CONFIG_ALL_KMODS=y .config
 grep -Fx CONFIG_SIGNED_PACKAGES=y .config
 grep -Fx CONFIG_KERNEL_DEBUG_INFO_BTF=y .config

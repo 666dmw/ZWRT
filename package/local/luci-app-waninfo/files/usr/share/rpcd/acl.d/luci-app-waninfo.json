@@ -1,0 +1,31 @@
+{
+  "luci-app-waninfo": {
+    "description": "WAN 线路信息",
+    "read": {
+      "file": {
+        "/usr/bin/waninfo": [
+          "exec"
+        ],
+        "/tmp/netspeed.result": [
+          "read"
+        ]
+      },
+      "ubus": {
+        "network.interface": [
+          "dump",
+          "status"
+        ]
+      }
+    },
+    "write": {
+      "file": {
+        "/usr/bin/waninfo *": [
+          "exec"
+        ],
+        "/usr/bin/netspeed *": [
+          "exec"
+        ]
+      }
+    }
+  }
+}

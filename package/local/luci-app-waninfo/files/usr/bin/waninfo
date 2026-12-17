@@ -1,0 +1,136 @@
+#!/bin/sh
+# /usr/bin/waninfo - 双 WAN 线路信息 + 主备切换
+#   waninfo           输出线路表
+#   waninfo refresh   清缓存后输出
+#   waninfo toggle    交换两条线的主备优先级
+
+CACHE=/tmp/waninfo.cache
+CACHE_TTL=600
+
+case "$1" in
+	refresh)
+		rm -f "$CACHE"
+		;;
+	apply)
+		[ "$(uci -q get network.wan2)" = interface ] || { echo '请先创建 wan2 接口'; exit 1; }
+		m1=$(uci -q get network.wan.metric); m2=$(uci -q get network.wan2.metric)
+		[ "$m1" != "$m2" ] && [ -n "$m1" ] && [ -n "$m2" ] || { echo '请给 wan 和 wan2 设置不同的跃点数'; exit 1; }
+		[ -z "$(uci changes mwan3)" ] || { echo '请先处理未提交的 mwan3 修改'; exit 1; }
+		[ -f /etc/mwan3.pre-sr1010 ] || cp /etc/config/mwan3 /etc/mwan3.pre-sr1010 || exit 1
+		cp /usr/share/waninfo/failover /etc/config/mwan3 || exit 1
+		/etc/init.d/mwan3 enable && /etc/init.d/mwan3 restart
+		exit $?
+		;;
+	toggle)
+		[ "$(uci -q get network.wan2)" = interface ] && [ "$(uci -q get mwan3.wan2_m2_w1)" = member ] && [ "$(uci -q get mwan3.wan_m1_w1)" = member ] || { echo '请先配置双 WAN 并应用主备方案'; exit 1; }
+		_m1=$(uci -q get mwan3.wan_m1_w1.metric)
+		_m2=$(uci -q get mwan3.wan2_m2_w1.metric)
+		_m1=${_m1:-1}
+		_m2=${_m2:-2}
+
+		# 交换后 metric 更小的那条成为主线路
+		if [ "$_m1" -lt "$_m2" ]; then _new=wan2; else _new=wan; fi
+
+		uci -q set mwan3.wan_m1_w1.metric="$_m2"
+		uci -q set mwan3.wan2_m2_w1.metric="$_m1"
+		uci -q commit mwan3
+		/etc/init.d/mwan3 restart >/dev/null 2>&1
+
+		# 等新主线路被判定 online，最多 75 秒
+		_n=0
+		_ok=0
+		while [ "$_n" -lt 75 ]; do
+			sleep 1
+			_n=$(( _n + 1 ))
+			if mwan3 interfaces 2>/dev/null | grep -q "^ interface $_new is online"; then
+				_ok=1
+				break
+			fi
+		done
+
+		# 自愈：mwan3 重启可能漏装 unreachable 规则（3000+N）
+		if [ "$(ip rule 2>/dev/null | grep -cE '^300[0-9]:')" -lt 2 ]; then
+			/etc/init.d/mwan3 restart >/dev/null 2>&1
+			sleep 5
+		fi
+
+		echo "switched: $_new 主线路 (${_n}s, ok=$_ok)"
+		exit 0
+		;;
+esac
+
+jf() { ifstatus "$1" 2>/dev/null | jsonfilter -e "$2" 2>/dev/null | head -1; }
+is_up() { ifstatus "$1" 2>/dev/null | grep -q '"up": true'; }
+
+isp_cn() {
+	case "$1" in
+		*"China Mobile"*)   echo "中国移动" ;;
+		*"China Telecom"*|*Chinanet*|*"ChinaNet"*) echo "中国电信" ;;
+		*"China Unicom"*|*Unicom*) echo "中国联通" ;;
+		*"China TieTong"*|*TieTong*) echo "中国铁通" ;;
+		*CERNET*|*Education*) echo "教育网" ;;
+		*Broadband*|*"Radio and Television"*) echo "广电宽带" ;;
+		*"Peng"*) echo "鹏博士" ;;
+		*) echo "$1" ;;
+	esac
+}
+
+# 返回 "公网IP<TAB>运营商"
+lookup_isp() {
+	_if="$1"
+	_now=$(date +%s)
+	_row=$(grep "^$_if|" "$CACHE" 2>/dev/null | head -1)
+
+	if [ -n "$_row" ]; then
+		_ts=$(echo "$_row" | cut -d'|' -f2)
+		if [ -n "$_ts" ] && [ $((_now - _ts)) -lt $CACHE_TTL ]; then
+			echo "$_row" | cut -d'|' -f3,4 | tr '|' '\t'
+			return
+		fi
+	fi
+
+	_raw=$(mwan3 use "$_if" wget -qO- -T 8 "http://ip-api.com/line/?fields=query,isp" 2>/dev/null)
+
+	_pub=$(echo "$_raw" | grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | head -1)
+	_isp=$(echo "$_raw" | grep -vE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' | head -1)
+	[ -z "$_pub" ] && _pub="-"
+	[ -z "$_isp" ] && _isp="-"
+
+	sed -i "/^$_if|/d" "$CACHE" 2>/dev/null
+	echo "$_if|$_now|$_pub|$_isp" >> "$CACHE"
+	printf '%s\t%s\n' "$_pub" "$_isp"
+}
+
+emit() {
+	_if="$1"; _name="$2"; _role="$3"
+
+	_up=$(is_up "$_if" && echo "在线" || echo "离线")
+	_ip=$(jf "$_if" '@["ipv4-address"][0].address')
+	_gw=$(jf "$_if" '@["route"][0].nexthop')
+	[ -z "$_ip" ] && _ip="-"
+	[ -z "$_gw" ] && _gw="-"
+
+	_pub="-"; _isp="-"
+	if [ "$_ip" != "-" ]; then
+		_info=$(lookup_isp "$_if")
+		_pub=$(echo "$_info" | cut -f1)
+		_isp=$(isp_cn "$(echo "$_info" | cut -f2)")
+		[ -z "$_pub" ] && _pub="-"
+		[ -z "$_isp" ] && _isp="-"
+	fi
+
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+		"$_if" "$_name" "$_role" "$_up" "$_ip" "$_gw" "$_isp" "$_pub"
+}
+
+# 按 mwan3 成员 metric 判断当前主备（metric 小的优先）
+M1=$(uci -q get mwan3.wan_m1_w1.metric); M1=${M1:-1}
+M2=$(uci -q get mwan3.wan2_m2_w1.metric); M2=${M2:-2}
+if [ "$M2" -lt "$M1" ]; then
+	R1=备用; R2=主线路
+else
+	R1=主线路; R2=备用
+fi
+
+emit wan  WAN1 "$R1"
+emit wan2 WAN2 "$R2"

@@ -1,0 +1,15 @@
+{
+	"admin/network/waninfo": {
+		"title": "线路信息",
+		"order": 35,
+		"action": {
+			"type": "view",
+			"path": "waninfo"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-waninfo"
+			]
+		}
+	}
+}
