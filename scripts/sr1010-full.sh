@@ -55,14 +55,15 @@ df -h .
 clang --print-targets | grep -w bpf
 ./scripts/feeds update -a
 ./scripts/feeds install -a
-# Use the two SR1010 variants, never the identically named feed package.
-apps_rev=8aba3f3143f0c3a2349a477fdd8dad4fa8ca75a7
+# Use the three SR1010 variants, never the identically named feed package.
+apps_rev=afe105b40cff71edca8ab6e033b756c533a548a3
 apps="$base/luci-apps"
 git init -q "$apps"
 git -C "$apps" fetch --depth=1 https://github.com/666dmw/luci-apps.git "$apps_rev"
 git -C "$apps" checkout -q --detach FETCH_HEAD
 test "$(git -C "$apps" rev-parse HEAD)" = "$apps_rev"
-for pkg in luci-app-netspeedtest luci-app-xlnetacc; do
+mkdir -p package/local
+for pkg in luci-app-waninfo luci-app-netspeedtest luci-app-xlnetacc; do
   test -s "$apps/$pkg/Makefile"
   for link in package/feeds/*/"$pkg"; do
     if [[ -L "$link" ]]; then unlink "$link"; fi
@@ -70,7 +71,7 @@ for pkg in luci-app-netspeedtest luci-app-xlnetacc; do
   test ! -e "package/local/$pkg"
   cp -a "$apps/$pkg" "package/local/$pkg"
 done
-test -s package/local/luci-app-waninfo/Makefile
+test -s package/local/luci-app-waninfo/files/usr/bin/waninfo
 test -s package/local/luci-app-netspeedtest/files/usr/libexec/rpcd/luci.netspeedtest
 test -s package/local/luci-app-xlnetacc/files/root/usr/bin/xlnetacc-srcrule
 echo "ZWRT $rev" > "$base/revisions.txt"
