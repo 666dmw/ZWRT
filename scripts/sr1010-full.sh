@@ -87,6 +87,16 @@ done < feeds.conf.default
 # Linux 7.3 builds polynomial under lib/math, and platform_driver has .remove.
 # Scope compatibility edits to this build checkout and this kernel series.
 if grep -qx 'KERNEL_PATCHVER:=7.3' target/linux/zte/Makefile; then
+  # Use the newer PF_RING driver and its matching patches without moving
+  # the pinned packages feed. 8.6.1 predates netif_get_flags and sockaddr_unsized.
+  pf_rev=818a306b3f4805c442aa5dab9d0a35ff508dc15d
+  git -C feeds/packages fetch --no-tags --depth=1 https://github.com/immortalwrt/packages.git "$pf_rev"
+  test "$(git -C feeds/packages rev-parse FETCH_HEAD)" = "$pf_rev"
+  mkdir package/local/libpfring
+  git -C feeds/packages archive "${pf_rev}:libs/libpfring" | tar -x -C package/local/libpfring
+  grep -Fx 'PKG_VERSION:=9.4.0' package/local/libpfring/Makefile
+  if [[ -L package/feeds/packages/libpfring ]]; then unlink package/feeds/packages/libpfring; fi
+  echo "immortalwrt/packages:libs/libpfring $pf_rev" >> "$base/revisions.txt"
   sed -i 's|/lib/polynomial\.ko|/lib/math/polynomial.ko|g' package/kernel/linux/modules/hwmon.mk
   sed -i 's/\.remove_new[[:space:]]*=[[:space:]]*ubootenv_remove,/.remove = ubootenv_remove,/' \
     package/kernel/ubootenv-nvram/src/ubootenv-nvram.c
@@ -105,6 +115,9 @@ cp "$base/configs/full.config" .config
 # Argon 3 bundles its own settings page.
 test -s feeds/luci/themes/luci-theme-argon/root/usr/share/luci/menu.d/luci-app-argon-config.json
 make defconfig
+if [[ -d package/local/libpfring ]]; then
+  grep -E '^Source-Makefile: (.*/)?local/libpfring/Makefile$' tmp/.packageinfo
+fi
 for pkg in luci-app-waninfo luci-app-netspeedtest luci-app-xlnetacc; do
   grep -E "^Source-Makefile: (.*\/)?local/$pkg/Makefile$" tmp/.packageinfo
 done
@@ -128,6 +141,14 @@ done | tee "$base/options.txt"
 jobs=$(nproc)
 if ((jobs>8)); then jobs=8; fi
 make -j6 download || make -j1 V=s download
-make -j"$jobs" || make -j1 V=s
+# Collect independent failures in one pass and report the first parallel
+# build's compiler errors before a verbose retry can fail in another package.
+if ! make -k -j"$jobs" BUILD_LOG=1; then
+  if [[ -d logs/package ]]; then
+    find logs/package -type f -name '*compile.txt' -exec \
+      grep -HE '(^ERROR: |: (fatal )?error: |^make.*\*\*\*)' {} + | tail -n 100 || true
+  fi
+  make -j1 V=s
+fi
 grep -F "$version" build_dir/target-*/root-*/etc/openwrt_release
 check_image
