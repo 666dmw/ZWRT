@@ -69,8 +69,19 @@ if grep -w at_least "bp/$mod/iwl-trans.c" || grep -w sys_realtime "bp/$mod/"{mvm
 fi
 targets=(net/wireless/cfg80211.o net/mac80211/mac80211.o "$mod/iwlwifi.o"
          "$mod/dvm/iwldvm.o" "$mod/mvm/iwlmvm.o" "$mod/mld/iwlmld.o")
+# Kconfig emits two literal quotes for an empty optional directory. A direct
+# Make include would treat those quotes as a pathname. Preserve real paths
+# and leave both signed-regdb verification and the built-in keys enabled.
+make_args=()
+if grep -Fxq 'CPTCFG_CFG80211_EXTRA_REGDB_KEYDIR=""' bp/.config; then
+  make_args+=(CPTCFG_CFG80211_EXTRA_REGDB_KEYDIR=)
+fi
 # Composite objects exercise every selected translation unit without a kernel image.
-make -C "$k" -k -j4 M="$BACKPORT_DIR" --eval '-include $(BACKPORT_DIR)/.config' "${targets[@]}"
+make -C "$k" -k -j4 M="$BACKPORT_DIR" --eval '-include $(BACKPORT_DIR)/.config' "${make_args[@]}" "${targets[@]}"
+if grep -Fxq 'CPTCFG_CFG80211_USE_KERNEL_REGDB_KEYS=y' bp/.config; then
+  test -s bp/net/wireless/shipped-certs.o
+  echo 'PASS built-in regulatory certificates'
+fi
 for obj in "${targets[@]}" "$mod/iwl-trans.o" "$mod/mvm/ptp.o" "$mod/mld/ptp.o"; do
   test -s "bp/$obj"
   readelf -h "bp/$obj" | grep -Eq 'Machine:.*AArch64'
