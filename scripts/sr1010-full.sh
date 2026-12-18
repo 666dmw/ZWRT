@@ -6,7 +6,8 @@ id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 version="r${GITHUB_RUN_ID}-${rev:0:10}"
 base=$(pwd)
 out=$base/artifacts
-required=(luci-theme-argon luci-app-lxc lxc luci-app-dae dae nlbwmon zte-fwslot zte-sr1010-shared-overlay luci-app-zte-fwslot kmod-zte-npu kmod-zte-fnoffload kmod-zte-rtl8372n luci-app-zte-sqm luci-app-cpufreq luci-app-zte-mesh luci-app-flowproxy mwan3 luci-app-mwan3 luci-app-upnp luci-app-ddns luci-app-nlbwmon iperf3 smartdns luci-app-smartdns luci-app-waninfo luci-app-wol luci-app-wechatpush luci-app-netspeedtest luci-app-xlnetacc zram-swap kmod-zram fwupdate luci-app-fwupdate)
+required=(luci-theme-argon luci-app-dae dae nlbwmon zte-fwslot zte-sr1010-shared-overlay luci-app-zte-fwslot kmod-zte-npu kmod-zte-fnoffload kmod-zte-rtl8372n luci-app-zte-sqm luci-app-zte-iptv luci-app-cpufreq luci-app-zte-mesh luci-app-flowproxy mwan3 luci-app-mwan3 luci-app-upnp luci-app-ddns luci-app-nlbwmon iperf3 ttyd luci-app-ttyd htop nano rsync smartdns luci-app-smartdns luci-app-waninfo luci-app-wol luci-app-wechatpush luci-app-netspeedtest luci-app-xlnetacc zram-swap kmod-zram fwupdate luci-app-fwupdate)
+lxc_packages='(lxc(-.*)?|liblxc.*|luci-app-lxc|luci-i18n-lxc-.*|rpcd-mod-lxc)'
 # Check selection and the signed index for the modules affected in runs 6 and 7.
 checks=(usb-net-qmi-wwan-fibocom usb-net-qmi-wwan-quectel oaf ovpn-backports
   v4l2loopback jool-netfilter dahdi dahdi-dummy ipt-rtpengine nat46 r8101
@@ -23,6 +24,10 @@ check_image() {
   for name in "${required[@]}"; do
     grep -E "^${name} - " "${manifests[0]}" || { echo "Missing $name"; return 1; }
   done
+  if grep -E "^${lxc_packages} - " "${manifests[0]}"; then
+    echo '::error::Unexpected LXC package in the dual-slot image'
+    return 1
+  fi
   if grep -E '^(luci-app-passwall|prism|luci-app-prism|dockerd|docker|ksmbd-server|samba4-server) - ' "${manifests[0]}"; then return 1; fi
   mkdir "$out"
   cp "${bins[0]}" "$out/sr1010-dual-$version.bin"
@@ -182,6 +187,10 @@ grep -Fx CONFIG_TARGET_ROOTFS_SQUASHFS=y .config
 grep -Fx 'CONFIG_TARGET_PREINIT_IP="192.168.2.1"' .config
 grep -Fx CONFIG_TARGET_DEFAULT_LAN_IP_FROM_PREINIT=y .config
 if grep -E 'sr1010-max=y|^CONFIG_PACKAGE_(atm-.*|br2684ctl)=[ym]' .config; then exit 1; fi
+if grep -E "^CONFIG_PACKAGE_${lxc_packages}=y$" .config; then
+  echo '::error::LXC selected for installation in the dual-slot image'
+  exit 1
+fi
 missing=0
 for name in "${required[@]}"; do
   grep -Fx "CONFIG_PACKAGE_$name=y" .config || { echo "::error::Missing $name"; missing=1; }
