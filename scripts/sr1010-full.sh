@@ -7,6 +7,11 @@ version="r${GITHUB_RUN_ID}-${rev:0:10}"
 base=$(pwd)
 out=$base/artifacts
 required=(luci-theme-argon luci-app-lxc lxc luci-app-dae dae nlbwmon zte-fwslot zte-sr1010-shared-overlay luci-app-zte-fwslot kmod-zte-npu kmod-zte-fnoffload kmod-zte-rtl8372n luci-app-zte-sqm luci-app-cpufreq luci-app-zte-mesh luci-app-flowproxy mwan3 luci-app-mwan3 luci-app-upnp luci-app-ddns luci-app-nlbwmon iperf3 smartdns luci-app-smartdns luci-app-waninfo luci-app-wol luci-app-wechatpush luci-app-netspeedtest luci-app-xlnetacc zram-swap kmod-zram fwupdate luci-app-fwupdate)
+# One or more APKs for every source which failed in run 6, including all
+# three failing mac80211 drivers. Do not allow a fix to drop their selection.
+checks=(usb-net-qmi-wwan-fibocom usb-net-qmi-wwan-quectel oaf ovpn-backports
+  v4l2loopback jool-netfilter dahdi dahdi-dummy ipt-rtpengine nat46 r8101
+  usb-net-rtl8152-vendor mac80211 ath9k rtl8723bs b43 ipt-lua ipt-account)
 check_image() {
   local dir=bin/targets/zte/zx279133 name
   shopt -s nullglob
@@ -29,7 +34,17 @@ check_image() {
   local modules=("$dir"/packages/kmod-*.apk)
   (( ${#modules[@]} > 100 )) || { echo 'Incomplete kmod collection'; exit 1; }
   staging_dir/host/bin/apk adbdump --format json "$dir/packages/packages.adb" > "$base/index.json"
-  grep -q 'kmod-zram' "$base/index.json"
+  # Normalize the ABI suffix of packages such as kmod-mac80211 using the
+  # same parser as package/Makefile before testing for exact package names.
+  python3 scripts/make-index-json.py -f apk -a aarch64_cortex-a53 "$base/index.json" |
+    jq -r '.packages | keys[]' > "$base/target-packages.txt"
+  for name in zram "${checks[@]}"; do
+    grep -Fxq "kmod-$name" "$base/target-packages.txt" || {
+      echo "::error::Missing kmod-$name from signed target index"
+      return 1
+    }
+  done
+  cp "$base/target-packages.txt" "$out/"
   tar -czf "$out/zx279133-packages.tar.gz" -C "$dir" packages
   cp "$base/configs/full.config" "$out/"
   cp "files/etc/apk/repositories.d/sr1010.list" "$out/"
@@ -53,7 +68,11 @@ chmod +x files/etc/uci-defaults/99-sr1010-full
 test -f target/linux/zte/image/routers.mk
 df -h .
 clang --print-targets | grep -w bpf
+echo "ZWRT $rev" > "$base/revisions.txt"
 ./scripts/feeds update -a
+if grep -Fqx 'KERNEL_PATCHVER:=7.3' target/linux/zte/Makefile; then
+  bash scripts/sr1010-kmods/prepare.sh "$base/revisions.txt"
+fi
 ./scripts/feeds install -a
 # Pin the three portable LuCI packages together, ahead of namesakes in feeds.
 apps_rev=76ed2baa9d6d6218e404b617e12dd463688616d8
@@ -75,7 +94,6 @@ done
 test -s package/local/luci-app-waninfo/files/usr/bin/waninfo
 test -s package/local/luci-app-netspeedtest/files/usr/libexec/rpcd/luci.netspeedtest
 test -s package/local/luci-app-xlnetacc/files/root/usr/bin/xlnetacc-srcrule
-echo "ZWRT $rev" > "$base/revisions.txt"
 echo "666dmw/luci-apps $apps_rev" >> "$base/revisions.txt"
 while read -r kind feed url; do
   [[ "$kind" == src-git ]] || continue
@@ -139,6 +157,12 @@ for pkg in luci-app-waninfo luci-app-netspeedtest luci-app-xlnetacc; do
   grep -E "^Source-Makefile: (.*\/)?local/$pkg/Makefile$" tmp/.packageinfo
 done
 grep -Fx CONFIG_ALL_KMODS=y .config
+for driver in "${checks[@]}"; do
+  grep -Ex "CONFIG_PACKAGE_kmod-${driver}=[ym]" .config || {
+    echo "::error::kmod-$driver is no longer selected"
+    exit 1
+  }
+done
 grep -Fx CONFIG_SIGNED_PACKAGES=y .config
 grep -Fx CONFIG_KERNEL_DEBUG_INFO_BTF=y .config
 grep -Fx CONFIG_KERNEL_BPF_EVENTS=y .config
@@ -157,15 +181,23 @@ for name in luci-app-wechatpush luci-theme-argon luci-app-xlnetacc luci-app-nets
 done | tee "$base/options.txt"
 jobs=$(nproc)
 if ((jobs>8)); then jobs=8; fi
+unset IGNORE_ERRORS
 make -j6 download || make -j1 V=s download
-# Collect independent failures in one pass and report the first parallel
-# build's compiler errors before a verbose retry can fail in another package.
+# Keep collecting independent failures, but never ignore a module error.
+# Preserve the first failing logs; a second serial make used to overwrite them.
 if ! make -k -j"$jobs" BUILD_LOG=1; then
-  if [[ -d logs/package ]]; then
-    find logs/package -type f -name '*compile.txt' -exec \
-      grep -HE -A4 '(^ERROR: |^Package .* is missing dependencies|: (fatal )?error: |^make.*\*\*\*)' {} + | cut -c1-500 | tail -n 200 || true
+  mkdir -p "$base/failed-packages"
+  if [[ -s logs/package/error.txt ]]; then
+    cat logs/package/error.txt
+    while read -r pkg; do
+      [[ $pkg == package/* && $pkg != *..* && -d logs/$pkg ]] || continue
+      cp -R --parents "logs/$pkg" "$base/failed-packages/"
+      find "logs/$pkg" -name '*compile.txt' -exec \
+        grep -HE -A2 '(^ERROR: |^Package .* is missing dependencies|: (fatal )?error: |^make.*\*\*\*)' {} + |
+        cut -c1-420 | sed -n '1,22p' || true
+    done < <(awk '$1=="ERROR:" {print $2}' logs/package/error.txt | sort -u)
   fi
-  make -j1 V=s
+  exit 1
 fi
 grep -F "$version" build_dir/target-*/root-*/etc/openwrt_release
 check_image

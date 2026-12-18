@@ -8,6 +8,7 @@ on:
       - configs/full.config
       - scripts/sr1010-full.sh
       - scripts/sr1010-netatop.patch
+      - scripts/sr1010-kmods/**
       - package/kernel/linux/modules/002-zte-7.3.mk
   workflow_dispatch: {}
   schedule:
@@ -116,6 +117,9 @@ jobs:
             zwrt/logs/package/kernel/linux/compile.txt
             zwrt/logs/package/feeds/packages/netatop/compile.txt
             zwrt/logs/package/error.txt
+            failed-packages/
+            target-packages.txt
+            zwrt/logs/target/linux/compile.txt
           retention-days: 3
       - uses: actions/upload-artifact@v4
         with:

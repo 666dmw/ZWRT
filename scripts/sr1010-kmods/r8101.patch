@@ -1,0 +1,47 @@
+--- a/src/r8101_n.c
++++ b/src/r8101_n.c
+@@ -3858,7 +3858,7 @@ rtl8101_get_drvinfo(struct net_device *dev,
+ 
+         strcpy(info->driver, MODULENAME);
+         strcpy(info->version, RTL8101_VERSION);
+-        strncpy(info->bus_info, pci_name(tp->pci_dev), sizeof(info->bus_info) - 1);
++        strscpy_pad(info->bus_info, pci_name(tp->pci_dev), sizeof(info->bus_info));
+         info->regdump_len = R8101_REGS_DUMP_SIZE;
+ }
+ 
+@@ -10199,7 +10199,7 @@ rtl8101_hw_phy_config(struct net_device *dev)
+ 
+ static inline void rtl8101_delete_link_timer(struct net_device *dev, struct timer_list *timer)
+ {
+-        del_timer_sync(timer);
++        timer_delete_sync(timer);
+ }
+ 
+ static inline void rtl8101_request_link_timer(struct net_device *dev)
+@@ -10217,7 +10217,7 @@ static inline void rtl8101_request_link_timer(struct net_device *dev)
+ 
+ static inline void rtl8101_delete_esd_timer(struct net_device *dev, struct timer_list *timer)
+ {
+-        del_timer_sync(timer);
++        timer_delete_sync(timer);
+ }
+ 
+ static inline void rtl8101_request_esd_timer(struct net_device *dev)
+@@ -11636,7 +11636,7 @@ rtl8101_esd_timer(struct timer_list *t)
+         struct rtl8101_private *tp = netdev_priv(dev);
+         struct timer_list *timer = &tp->esd_timer;
+ #else
+-        struct rtl8101_private *tp = from_timer(tp, t, esd_timer);
++        struct rtl8101_private *tp = timer_container_of(tp, t, esd_timer);
+         struct net_device *dev = tp->dev;
+         struct timer_list *timer = t;
+ #endif
+@@ -11812,7 +11812,7 @@ rtl8101_link_timer(struct timer_list *t)
+         struct rtl8101_private *tp = netdev_priv(dev);
+         struct timer_list *timer = &tp->link_timer;
+ #else
+-        struct rtl8101_private *tp = from_timer(tp, t, link_timer);
++        struct rtl8101_private *tp = timer_container_of(tp, t, link_timer);
+         struct net_device *dev = tp->dev;
+         struct timer_list *timer = t;
+ #endif

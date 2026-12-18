@@ -1,0 +1,30 @@
+--- a/drivers/staging/rtl8723bs/core/rtw_security.c
++++ b/drivers/staging/rtl8723bs/core/rtw_security.c
+@@ -645,9 +645,9 @@ exit:
+ /****************************************/
+ static void aes128k128d(u8 *key, u8 *data, u8 *ciphertext)
+ {
+-	struct crypto_aes_ctx ctx;
++	struct aes_enckey ctx;
+ 
+-	aes_expandkey(&ctx, key, 16);
++	aes_prepareenckey(&ctx, key, 16);
+ 	aes_encrypt(&ctx, ciphertext, data);
+ 	memzero_explicit(&ctx, sizeof(ctx));
+ }
+@@ -1413,13 +1413,13 @@ static void gf_mulx(u8 *pad)
+ static int omac1_aes_128_vector(u8 *key, size_t num_elem,
+ 				u8 *addr[], size_t *len, u8 *mac)
+ {
+-	struct crypto_aes_ctx ctx;
++	struct aes_enckey ctx;
+ 	u8 cbc[AES_BLOCK_SIZE], pad[AES_BLOCK_SIZE];
+ 	u8 *pos, *end;
+ 	size_t i, e, left, total_len;
+ 	int ret;
+ 
+-	ret = aes_expandkey(&ctx, key, 16);
++	ret = aes_prepareenckey(&ctx, key, 16);
+ 	if (ret)
+ 		return -1;
+ 	memset(cbc, 0, AES_BLOCK_SIZE);
