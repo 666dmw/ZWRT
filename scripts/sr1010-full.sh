@@ -51,6 +51,13 @@ check_image() {
   (cd "$out"; sha256sum -- * > SHA256SUMS; sha256sum -c SHA256SUMS)
 }
 cd zwrt
+phase=${1:-all}
+case "$phase" in
+  all|configure|build) ;;
+  *) echo "Expected all, configure, or build" >&2; exit 2 ;;
+esac
+
+configure_sr1010() {
 printf '%s\n' "$version" > version
 test "$(./scripts/getver.sh)" = "$version"
 mkdir -p files/etc/apk/repositories.d files/etc/uci-defaults
@@ -77,9 +84,11 @@ fi
 # Pin the three portable LuCI packages together, ahead of namesakes in feeds.
 apps_rev=76ed2baa9d6d6218e404b617e12dd463688616d8
 apps="$base/luci-apps"
-git init -q "$apps"
-git -C "$apps" fetch --depth=1 https://github.com/666dmw/luci-apps.git "$apps_rev"
-git -C "$apps" checkout -q --detach FETCH_HEAD
+if ! git -C "$apps" cat-file -e "$apps_rev^{commit}" 2>/dev/null; then
+  git init -q "$apps"
+  git -C "$apps" fetch --depth=1 https://github.com/666dmw/luci-apps.git "$apps_rev"
+fi
+git -C "$apps" checkout -q --detach "$apps_rev"
 test "$(git -C "$apps" rev-parse HEAD)" = "$apps_rev"
 (cd "$apps" && bash tests/router.sh)
 mkdir -p package/local
@@ -126,8 +135,10 @@ if grep -Fqx 'KERNEL_PATCHVER:=7.3' target/linux/zte/Makefile; then
   # Use the newer PF_RING driver and its matching patches without moving
   # the pinned packages feed. 8.6.1 predates netif_get_flags and sockaddr_unsized.
   pf_rev=818a306b3f4805c442aa5dab9d0a35ff508dc15d
-  git -C feeds/packages fetch --no-tags --depth=1 https://github.com/immortalwrt/packages.git "$pf_rev"
-  test "$(git -C feeds/packages rev-parse FETCH_HEAD)" = "$pf_rev"
+  if ! git -C feeds/packages cat-file -e "$pf_rev^{commit}" 2>/dev/null; then
+    git -C feeds/packages fetch --no-tags --depth=1 https://github.com/immortalwrt/packages.git "$pf_rev"
+    test "$(git -C feeds/packages rev-parse FETCH_HEAD)" = "$pf_rev"
+  fi
   mkdir package/local/libpfring
   git -C feeds/packages archive "${pf_rev}:libs/libpfring" | tar -x -C package/local/libpfring
   grep -Fx 'PKG_VERSION:=9.4.0' package/local/libpfring/Makefile
@@ -179,10 +190,21 @@ test "$missing" = 0
 for name in luci-app-wechatpush luci-theme-argon luci-app-xlnetacc luci-app-netspeedtest; do
   if grep -Fxq "CONFIG_PACKAGE_$name=y" .config; then echo "$name selected"; else echo "$name not selected"; fi
 done | tee "$base/options.txt"
+}
+
+if [[ $phase != build ]]; then
+  configure_sr1010
+  if [[ $phase == configure ]]; then exit 0; fi
+else
+  test -s .config
+  test "$(cat version)" = "$version"
+fi
 jobs=$(nproc)
 if ((jobs>8)); then jobs=8; fi
 unset IGNORE_ERRORS
-make -j6 download || make -j1 V=s download
+if [[ $phase == all ]]; then
+  make -j6 download || make -j1 V=s download
+fi
 # Keep collecting independent failures, but never ignore a module error.
 # Preserve the first failing logs; a second serial make used to overwrite them.
 if ! make -k -j"$jobs" BUILD_LOG=1; then

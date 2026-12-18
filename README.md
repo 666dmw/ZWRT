@@ -310,5 +310,7 @@ dmesg | grep -Ei 'zx27913|npu|ppu|pon|woe|fnoffload|warn|bug|oops|panic' | tail 
 - 默认 LAN 为 `192.168.2.1`，ZRAM 为 128 MiB。保留 NPU、Smart SQM、mwan3、FlowProxy、ZTE Mesh、Argon、LXC、dae、nlbwmon、SmartDNS、微信推送、WOL、DDNS、UPnP、WAN 信息、迅雷快鸟和测速。未选 Prism、Docker、SMB。双 WAN 和代理规则需自行配置。
 - 快鸟、网速测试和 WAN 线路信息统一取自 [666dmw/luci-apps](https://github.com/666dmw/luci-apps)。[构建脚本](scripts/sr1010-full.sh) 用 `apps_rev` 固定提交，编译前先模拟检查快鸟启停和双线切换。WAN 线路信息支持自选两个 IPv4 接口。应用主备方案会替换现有 mwan3 配置，请先备份。
 - 每天北京时间 05:23 计划检查 `fxfall/ZWRT@next`。有更新时合并并编译，遇到冲突停止。修改定制配置、脚本或工作流也会触发构建。手动重试可在 Actions 里选择 **SR1010 Full Dual → Run workflow**。
+- Actions 分别缓存 Ubuntu 安装包与固定版本的 Git 对象、源码下载与 Go 模块、ccache 与 Go 编译结果、主机工具和 ARM64 工具链。可在 **Run workflow** 勾选 `warm_cache` 只预热缓存，跳过上游合并、固件打包和发布。运行摘要会显示缓存命中和工具链验证情况。
+- 工具链仅在缓存键完全匹配、校验通过且能编译出 ARM64 测试程序时复用。内核模块、固件和签名密钥不进入工具链缓存。全量 kmod 中任一模块编译失败都会阻止发布。
 - 发布前检查机型、镜像大小、软件清单和模块索引。下载同版 `.bin` 与 `SHA256SUMS` 核对。OTA 指向 `666dmw/ZWRT`，仅检查更新，安装由用户确认。
 - 每次发布使用独立的 `kmods-运行编号-尝试次数` 标签保存同次编译的 APK 和索引。固件内的 `/etc/apk/repositories.d/sr1010.list` 指向对应版本。可用 `apk update` 更新索引。网络受限时可解压附件 `zx279133-packages.tar.gz`，通过局域网 HTTP 提供 `packages/packages.adb` 和同目录的 APK。请勿混用其他构建的模块或关闭签名校验。

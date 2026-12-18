@@ -7,10 +7,18 @@ on:
       - .github/workflows/sr1010-full.yml
       - configs/full.config
       - scripts/sr1010-full.sh
+      - scripts/sr1010-cache.sh
+      - scripts/sr1010-ubuntu.txt
       - scripts/sr1010-netatop.patch
       - scripts/sr1010-kmods/**
       - package/kernel/linux/modules/002-zte-7.3.mk
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      warm_cache:
+        description: Prepare and verify caches only (no firmware or release)
+        type: boolean
+        required: false
+        default: false
   schedule:
     - cron: 23 21 * * *
 permissions:
@@ -25,14 +33,24 @@ jobs:
       rev: ${{ steps.sync.outputs.rev }}
       head: ${{ steps.sync.outputs.head }}
       changed: ${{ steps.sync.outputs.changed }}
+      warm: ${{ steps.sync.outputs.warm }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: next
           fetch-depth: 0
       - id: sync
+        env:
+          WARM_ONLY: ${{ inputs.warm_cache == true && 'yes' || 'no' }}
         run: |-
           set -euo pipefail
+          echo "warm=$WARM_ONLY" >> "$GITHUB_OUTPUT"
+          if [[ $WARM_ONLY == yes ]]; then
+            echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "rev=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git fetch --no-tags https://github.com/fxfall/ZWRT.git refs/heads/next
           rev=$(git rev-parse FETCH_HEAD)
           changed=false
@@ -59,6 +77,13 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.sync.outputs.head }}
           path: zwrt
+      - name: Restore Ubuntu downloads and pinned source objects
+        id: inputs
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: sr-cache/inputs
+          key: sr1010-inputs-v1-ubuntu24-${{ runner.arch }}-${{ hashFiles('zwrt/scripts/sr1010-ubuntu.txt', 'zwrt/feeds.conf.default', 'zwrt/scripts/sr1010-full.sh', 'zwrt/scripts/sr1010-kmods/prepare.sh', 'zwrt/scripts/sr1010-cache.sh') }}
       - name: Prepare Ubuntu runner
         run: |
           set -eu
@@ -66,52 +91,192 @@ jobs:
             sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
           fi
           sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext gcc-multilib g++-multilib git gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd ca-certificates python3-setuptools libtool-bin python3-venv zip bc openssl xz-utils jq dwarves libdw-dev libzstd-dev libcap-dev libseccomp-dev
+          # Only .deb archives are reused. Refresh authenticated metadata on every run.
+          debs="$GITHUB_WORKSPACE/sr-cache/inputs/debs"
+          mkdir -p "$debs" "$RUNNER_TEMP/archives"
+          shopt -s nullglob
+          for deb in "$debs"/*.deb; do cp "$deb" "$RUNNER_TEMP/archives/"; done
+          read -ra packages <<< "$(cat zwrt/scripts/sr1010-ubuntu.txt)"
+          sudo apt-get -o Dir::Cache::archives="$RUNNER_TEMP/archives" \
+            -o APT::Keep-Downloaded-Packages=true install -y --no-install-recommends "${packages[@]}"
+          for deb in "$RUNNER_TEMP/archives"/*.deb; do cp "$deb" "$debs/"; done
           df -h .
-      - name: Restore compiler cache and downloads
-        id: restore
+      - name: Recreate pinned Git checkouts
+        if: steps.inputs.outputs.cache-hit == 'true'
+        working-directory: zwrt
+        run: bash scripts/sr1010-cache.sh seed
+      - name: Configure SR1010 Full Dual
+        id: configure
+        run: |
+          set -euo pipefail
+          mkdir -p configs
+          cp zwrt/configs/full.config configs/
+          bash zwrt/scripts/sr1010-full.sh configure 2>&1 | tee configure.log
+      - name: Cache only the Git objects used by the pinned revisions
+        id: freeze
+        if: steps.inputs.outputs.cache-hit != 'true'
+        working-directory: zwrt
+        continue-on-error: true
+        run: bash scripts/sr1010-cache.sh freeze
+      - name: Save dependency inputs
+        if: steps.freeze.outcome == 'success' && steps.inputs.outputs.cache-primary-key != ''
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: sr-cache/inputs
+          key: ${{ steps.inputs.outputs.cache-primary-key }}
+      - name: Compute toolchain and download keys from resolved configuration
+        id: keys
+        working-directory: zwrt
+        run: |
+          if ! bash scripts/sr1010-cache.sh keys; then
+            echo '::warning::Cache key unavailable, falling back to the native build'
+            echo "cross=native-$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "dl=native-$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "tc=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore host tools
+        if: steps.keys.outputs.tc != ''
         uses: actions/cache/restore@v4
+        id: host
+        continue-on-error: true
+        with:
+          path: sr-cache/host
+          key: sr1010-host-v1-${{ steps.keys.outputs.host }}
+      - name: Restore GCC, binutils, musl and kernel headers
+        if: steps.host.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v4
+        id: cross
+        continue-on-error: true
+        with:
+          path: sr-cache/cross
+          key: sr1010-cross-v1-${{ steps.keys.outputs.cross }}
+      - name: Restore distfiles and Go modules
+        id: dl
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: zwrt/dl
+          key: sr1010-dl-v1-${{ steps.keys.outputs.dl }}
+          restore-keys: sr1010-dl-v1-
+      - name: Restore ccache and Go build cache
+        id: objects
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            zwrt/.ccache
+            zwrt/tmp/go-build
+          key: sr1010-obj-v1-${{ steps.keys.outputs.cross }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            sr1010-obj-v1-${{ steps.keys.outputs.cross }}-
+            sr1010-obj-v1-
+      - name: Migrate the previous combined compiler and downloads cache
+        if: steps.dl.outputs.cache-matched-key == '' && steps.objects.outputs.cache-matched-key == ''
+        id: legacy
+        uses: actions/cache/restore@v4
+        continue-on-error: true
         with:
           path: |-
             zwrt/.ccache
             zwrt/dl
           key: sr1010-full-${{ hashFiles('zwrt/configs/full.config') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |-
+          restore-keys: |
             sr1010-full-${{ hashFiles('zwrt/configs/full.config') }}-
             sr1010-full-
-      - name: Configure SR1010 dual slot and build
-        id: firmware
+      - name: Verify or build the complete host and cross toolchain
+        id: sdk
+        working-directory: zwrt
         env:
-          RESTORED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
-        run: |-
-          echo "Restored cache: ${RESTORED_KEY:-none}"
-          set -euo pipefail
-          mkdir -p configs
-          cp zwrt/configs/full.config configs/
-          bash zwrt/scripts/sr1010-full.sh 2>&1 | tee build.log
-      # Keep reusable inputs after a normal compile failure. Never cache
-      # build_dir, staging_dir, signing keys or generated packages.
-      - name: Report cache usage
-        if: ${{ !cancelled() && steps.firmware.outcome != 'skipped' }}
-        continue-on-error: true
+          HOST_HIT: ${{ steps.host.outputs.cache-hit }}
+          CROSS_HIT: ${{ steps.cross.outputs.cache-hit }}
+          TC_DIR: ${{ steps.keys.outputs.tc }}
         run: |
-          du -sh zwrt/.ccache zwrt/dl || true
-          CCACHE_DIR="$GITHUB_WORKSPACE/zwrt/.ccache" ccache --show-stats
-      - name: Save compiler cache and downloads on success or failure
-        if: ${{ !cancelled() && (steps.firmware.outcome == 'success' || steps.firmware.outcome == 'failure') && steps.restore.outputs.cache-primary-key != '' && steps.restore.outputs.cache-hit != 'true' }}
+          set -euo pipefail
+          CCACHE_DIR="$PWD/.ccache" ccache --zero-stats || true
+          bash scripts/sr1010-cache.sh bootstrap 2>&1 | tee ../toolchain.log
+      - name: Save verified host tools before compiling the kernel
+        if: ${{ !cancelled() && steps.sdk.outputs.host_ready == 'true' }}
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
-          path: |-
+          path: sr-cache/host
+          key: sr1010-host-v1-${{ steps.keys.outputs.host }}
+      - name: Save verified cross toolchain before compiling the kernel
+        if: steps.sdk.outputs.cross_ready == 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: sr-cache/cross
+          key: sr1010-cross-v1-${{ steps.keys.outputs.cross }}
+      - name: Free temporary toolchain archives before building packages
+        if: needs.sync.outputs.warm != 'yes'
+        continue-on-error: true
+        run: |
+          du -sh sr-cache/{host,cross}/installed.tar 2>/dev/null || true
+          rm -f sr-cache/{host,cross}/installed.tar
+          df -h .
+      - name: Check cache-only preparation
+        if: needs.sync.outputs.warm == 'yes'
+        env:
+          VERIFIED: ${{ steps.sdk.outputs.verified }}
+        run: test "$VERIFIED" = true
+      - name: Build all modules, packages and dual-slot image
+        id: firmware
+        if: needs.sync.outputs.warm != 'yes'
+        run: |
+          set -euo pipefail
+          bash zwrt/scripts/sr1010-full.sh build 2>&1 | tee build.log
+      - name: Report hits and cache sizes for this run
+        if: ${{ !cancelled() && steps.keys.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          INPUTS: ${{ steps.inputs.outputs.cache-matched-key }}
+          HOST: ${{ steps.host.outputs.cache-matched-key }}
+          CROSS: ${{ steps.cross.outputs.cache-matched-key }}
+          DISTFILES: ${{ steps.dl.outputs.cache-matched-key }}
+          OBJECTS: ${{ steps.objects.outputs.cache-matched-key }}
+          LEGACY: ${{ steps.legacy.outputs.cache-matched-key }}
+        run: |
+          {
+            echo '### Cache report'
+            echo '~~~'
+            echo "Ubuntu and Git: ${INPUTS:-miss}"
+            echo "Host: ${HOST:-miss}"
+            echo "Toolchain: ${CROSS:-miss}"
+            echo "Downloads: ${DISTFILES:-miss}"
+            echo "Compiler and Go objects: ${OBJECTS:-miss}"
+            echo "Legacy archive: ${LEGACY:-unused}"
+            du -sh sr-cache/inputs zwrt/.ccache zwrt/dl zwrt/tmp/go-build 2>/dev/null || true
+            cc=zwrt/staging_dir/host/bin/ccache
+            if [[ ! -x $cc ]]; then cc=ccache; fi
+            CCACHE_DIR="$GITHUB_WORKSPACE/zwrt/.ccache" "$cc" --show-stats || true
+            echo '~~~'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save downloaded sources even if package compilation fails
+        if: ${{ !cancelled() && steps.sdk.outputs.dl_ready == 'true' && steps.dl.outputs.cache-primary-key != '' && steps.dl.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: zwrt/dl
+          key: ${{ steps.dl.outputs.cache-primary-key }}
+      - name: Save compiler and Go objects even after a build failure
+        if: ${{ !cancelled() && (steps.sdk.outcome == 'success' || steps.sdk.outcome == 'failure') && steps.objects.outputs.cache-primary-key != '' && steps.objects.outputs.cache-hit != 'true' && (needs.sync.outputs.warm != 'yes' || steps.objects.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
             zwrt/.ccache
-            zwrt/dl
-          key: ${{ steps.restore.outputs.cache-primary-key }}
+            zwrt/tmp/go-build
+          key: ${{ steps.objects.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: diagnostics
           path: |-
             build.log
+            configure.log
+            toolchain.log
             options.txt
             revisions.txt
             zwrt/logs/package/kernel/linux/compile.txt
@@ -122,6 +287,7 @@ jobs:
             zwrt/logs/target/linux/compile.txt
           retention-days: 3
       - uses: actions/upload-artifact@v4
+        if: needs.sync.outputs.warm != 'yes'
         with:
           name: SR1010-Full
           path: artifacts/
@@ -130,6 +296,7 @@ jobs:
     needs: sync
     if: github.event_name != 'schedule' || needs.sync.outputs.changed == 'true'
   release:
+    if: needs.sync.outputs.warm != 'yes'
     needs:
       - sync
       - build
@@ -166,5 +333,5 @@ jobs:
           cmp ../published.adb ../feed/packages/packages.adb
           gh release create "sr1010-full-$id" --repo "$GITHUB_REPOSITORY" --target "$HEAD_SHA" --latest --title "SR1010 Full Dual · #$GITHUB_RUN_NUMBER" --notes "仅适用 SR1010 原厂双槽布局。未实机验证，勿用于合并单槽。升级可能覆盖另一槽。对应 kmod 源 $url" ./*
 concurrency:
-  group: sr1010-full-next
+  group: ${{ inputs.warm_cache == true && 'sr1010-warm-next' || 'sr1010-full-next' }}
   cancel-in-progress: false

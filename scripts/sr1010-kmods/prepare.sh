@@ -13,8 +13,10 @@ overlay_feed() {
     echo "::error::Review $feed kernel package compatibility before changing its pinned snapshot"
     return 1
   fi
-  git -C "$repo" fetch --no-tags --depth=1 origin "$rev"
-  test "$(git -C "$repo" rev-parse FETCH_HEAD)" = "$rev"
+  if ! git -C "$repo" cat-file -e "$rev^{commit}" 2>/dev/null; then
+    git -C "$repo" fetch --no-tags --depth=1 origin "$rev"
+    test "$(git -C "$repo" rev-parse FETCH_HEAD)" = "$rev"
+  fi
   git -C "$repo" restore --source="$rev" --worktree -- "$@"
   printf '%s overlay %s %s\n' "$feed" "$rev" "$*" >> "$report"
   for path in "$@"; do test -s "$repo/$path/Makefile"; done
