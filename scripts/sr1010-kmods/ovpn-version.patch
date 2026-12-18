@@ -1,0 +1,13 @@
+--- a/drivers/net/ovpn/Makefile
++++ b/drivers/net/ovpn/Makefile
+@@ -6,6 +6,10 @@
+ #
+ # Author:	Antonio Quartulli <antonio@openvpn.net>
+ 
++# The feed invokes this directory directly. Use the release's own metadata.
++ovpn_release := $(shell . "$(src)/../../../.version" && echo "$$tree/$$branch-$$kernel_version-$$backports_commit")
++ccflags-y += -DOVPN_MODULE_VERSION=\"$(ovpn_release)\"
++
+ obj-$(CONFIG_OVPN) := ovpn.o
+ ovpn-y += bind.o
+ ovpn-y += crypto.o

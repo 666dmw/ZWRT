@@ -1,0 +1,49 @@
+--- a/drivers/net/wireless/intel/iwlwifi/iwl-trans.h
++++ b/drivers/net/wireless/intel/iwlwifi/iwl-trans.h
+@@ -1066,8 +1066,7 @@ void iwl_trans_set_bits_mask(struct iwl_trans *trans, u32 reg,
+ bool _iwl_trans_grab_nic_access(struct iwl_trans *trans);
+ 
+ #define iwl_trans_grab_nic_access(trans)		\
+-	__cond_lock(nic_access,				\
+-		    likely(_iwl_trans_grab_nic_access(trans)))
++	likely(_iwl_trans_grab_nic_access(trans))
+ 
+ void __releases(nic_access)
+ iwl_trans_release_nic_access(struct iwl_trans *trans);
+--- a/drivers/net/wireless/intel/iwlwifi/pcie/gen1_2/internal.h
++++ b/drivers/net/wireless/intel/iwlwifi/pcie/gen1_2/internal.h
+@@ -555,8 +555,7 @@ void iwl_trans_pcie_free_pnvm_dram_regions(struct iwl_dram_regions *dram_regions
+ 
+ bool __iwl_trans_pcie_grab_nic_access(struct iwl_trans *trans, bool silent);
+ #define _iwl_trans_pcie_grab_nic_access(trans, silent)		\
+-	__cond_lock(nic_access_nobh,				\
+-		    likely(__iwl_trans_pcie_grab_nic_access(trans, silent)))
++	likely(__iwl_trans_pcie_grab_nic_access(trans, silent))
+ 
+ void iwl_trans_pcie_check_product_reset_status(struct pci_dev *pdev);
+ void iwl_trans_pcie_check_product_reset_mode(struct pci_dev *pdev);
+--- a/net/mac80211/trace.h
++++ b/net/mac80211/trace.h
+@@ -1796,9 +1796,8 @@ TRACE_EVENT(drv_switch_vif_chanctx,
+ 				SWITCH_ENTRY_ASSIGN(vif.vif_type, vif->type);
+ 				SWITCH_ENTRY_ASSIGN(vif.p2p, vif->p2p);
+ 				SWITCH_ENTRY_ASSIGN(link_id, link_conf->link_id);
+-				strncpy(local_vifs[i].vif.vif_name,
+-					sdata->name,
+-					sizeof(local_vifs[i].vif.vif_name));
++				strscpy_pad(local_vifs[i].vif.vif_name,
++					    sdata->name);
+ 				SWITCH_ENTRY_ASSIGN(old_chandef.control_freq,
+ 						old_ctx->def.chan->center_freq);
+ 				SWITCH_ENTRY_ASSIGN(old_chandef.freq_offset,
+--- a/drivers/net/wireless/ti/wl1251/acx.c
++++ b/drivers/net/wireless/ti/wl1251/acx.c
+@@ -150,7 +150,7 @@ int wl1251_acx_fw_version(struct wl1251 *wl, char *buf, size_t len)
+ 	}
+ 
+ 	/* be careful with the buffer sizes */
+-	strncpy(buf, rev->fw_version, min(len, sizeof(rev->fw_version)));
++	strscpy_pad(buf, rev->fw_version, min(len, sizeof(rev->fw_version)));
+ 
+ 	/*
+ 	 * if the firmware version string is exactly

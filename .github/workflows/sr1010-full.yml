@@ -8,6 +8,7 @@ on:
       - configs/full.config
       - scripts/sr1010-full.sh
       - scripts/sr1010-cache.sh
+      - scripts/sr1010-diagnostics.py
       - scripts/sr1010-ubuntu.txt
       - scripts/sr1010-netatop.patch
       - scripts/sr1010-kmods/**
@@ -227,6 +228,11 @@ jobs:
         run: |
           set -euo pipefail
           bash zwrt/scripts/sr1010-full.sh build 2>&1 | tee build.log
+      - name: Collect unabridged build errors and original OpenWrt logs
+        if: failure()
+        run: |
+          python3 zwrt/scripts/sr1010-diagnostics.py
+          cat all-errors.txt
       - name: Report hits and cache sizes for this run
         if: ${{ !cancelled() && steps.keys.outcome == 'success' }}
         continue-on-error: true
@@ -274,6 +280,8 @@ jobs:
         with:
           name: diagnostics
           path: |-
+            all-errors.txt
+            openwrt-logs.tar.gz
             build.log
             configure.log
             toolchain.log
