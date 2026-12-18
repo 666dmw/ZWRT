@@ -1,0 +1,82 @@
+--- a/extensions/rtsp/nf_conntrack_rtsp.c
++++ b/extensions/rtsp/nf_conntrack_rtsp.c
+@@ -675,18 +675,16 @@ static int help(struct sk_buff *skb, unsigned int protoff,
+ 	return ret;
+ }
+ 
+-static struct nf_conntrack_helper rtsp_helpers[MAX_PORTS];
+-static char rtsp_names[MAX_PORTS][10];
++/* Linux 7.3 allocates each registered instance. Only unregister live ones. */
++static struct nf_conntrack_helper *rtsp_helpers[MAX_PORTS];
++static unsigned int registered;
+ 
+ /* This function is intentionally _NOT_ defined as __exit */
+ static void
+ fini(void)
+ {
+-	int i;
+-	for (i = 0; i < num_ports; i++) {
+-		pr_debug("unregistering port %d\n", ports[i]);
+-		nf_conntrack_helper_unregister(&rtsp_helpers[i]);
+-	}
++	while (registered)
++		nf_conntrack_helper_unregister(rtsp_helpers[--registered]);
+ 	kfree(rtsp_buffer);
+ }
+ 
+@@ -694,8 +692,7 @@ static int __init
+ init(void)
+ {
+ 	int i, ret;
+-	struct nf_conntrack_helper *hlpr;
+-	char *tmpname;
++	struct nf_conntrack_helper helper;
+ 
+ 	printk("nf_conntrack_rtsp v" IP_NF_RTSP_VERSION " loading\n");
+ 
+@@ -718,38 +715,19 @@ init(void)
+ 	}
+ 
+ 	for (i = 0; (i < MAX_PORTS) && ports[i]; i++) {
+-		hlpr = &rtsp_helpers[i];
+-		memset(hlpr, 0, sizeof(struct nf_conntrack_helper));
+-		hlpr->tuple.src.l3num = AF_INET;
+-		hlpr->tuple.src.u.tcp.port = htons(ports[i]);
+-		hlpr->tuple.dst.protonum = IPPROTO_TCP;
+-		hlpr->expect_policy = &rtsp_exp_policy;
+-		hlpr->me = THIS_MODULE;
+-		hlpr->help = help;
+-
+-		tmpname = &rtsp_names[i][0];
+-		if (ports[i] == RTSP_PORT) {
+-			sprintf(tmpname, "rtsp");
+-		} else {
+-			sprintf(tmpname, "rtsp-%d", i);
+-		}
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,3,0)
+-		strscpy(hlpr->name, tmpname, sizeof(hlpr->name));
+-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(3,6,0)
+-		strlcpy(hlpr->name, tmpname, sizeof(hlpr->name));
+-#else
+-		hlpr->name = tmpname;
+-#endif
++		nf_ct_helper_init(&helper, NFPROTO_IPV4, IPPROTO_TCP, "rtsp",
++				  &rtsp_exp_policy, 0, help, NULL, THIS_MODULE);
++		if (ports[i] != RTSP_PORT)
++			snprintf(helper.name, sizeof(helper.name), "rtsp-%d", i);
+ 		pr_debug("port #%d: %d\n", i, ports[i]);
+-
+-		ret = nf_conntrack_helper_register(hlpr);
++		ret = nf_conntrack_helper_register(&helper, &rtsp_helpers[i]);
+ 
+ 		if (ret) {
+ 			printk("nf_conntrack_rtsp: ERROR registering port %d\n", ports[i]);
+ 			fini();
+-			return -EBUSY;
++			return ret;
+ 		}
++		registered++;
+ 	}
+ 	return 0;
+ }

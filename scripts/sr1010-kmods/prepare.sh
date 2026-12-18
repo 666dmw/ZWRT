@@ -27,7 +27,7 @@ overlay_feed packages 3f37537ae8f410bd300852330a0e540d71c70a95 \
   kernel/v4l2loopback net/jool net/xtables-addons
 overlay_feed telephony c58ec5a6703966dcccb53d0919698c8aba3a9ef5 \
   06feffc2c154993f555b43756ef7db6dd7e58225 \
-  libs/dahdi-linux net/rtpengine
+  libs/dahdi-linux libs/oslec net/rtpengine
 
 for driver in fibocom quectel; do
   grep -qF 'hrtimer_setup(' feeds/packages/kernel/"$driver"-qmi-wwan/patches/*.patch
@@ -40,12 +40,23 @@ patch_for() {
   install -Dm644 "$patchdir/$1.patch" "$2/patches/990-sr1010-$1.patch"
 }
 for driver in nat46 r8101 r8152; do patch_for "$driver" "package/kernel/$driver"; done
+# Build the echo provider before DAHDI, even if only the base driver is requested.
+grep -q "EXPORT_SYMBOL_GPL(oslec_update)" feeds/telephony/libs/oslec/src/echo.c
+sed -i '/^PKG_EXTMOD_SUBDIRS:=drivers\/dahdi/aPKG_BUILD_DEPENDS+=oslec' feeds/telephony/libs/dahdi-linux/Makefile
+grep -Fxq "PKG_BUILD_DEPENDS+=oslec" feeds/telephony/libs/dahdi-linux/Makefile
 patch_for dahdi feeds/telephony/libs/dahdi-linux
+patch_for ovpn-version feeds/packages/kernel/ovpn-dco
+patch_for rtsp feeds/packages/net/xtables-addons
 patch_for xtables feeds/packages/net/xtables-addons
 
 # mac80211 runs its own PatchDir sequence. The ath9k handler was introduced
 # by OpenWrt patch 548. b43 needs BLOCKIO in the native bus modules, too.
 wifi=package/kernel/mac80211/patches
+# The old-kernel workaround reintroduces debugfs_real_fops in three drivers.
+# Keep upstream debugfs_get_aux on 7.3. This is a disposable checkout.
+grep -Fq debugfs_real_fops "$wifi/build/400-restore-old-debugfs_fops.patch"
+unlink "$wifi/build/400-restore-old-debugfs_fops.patch"
+install -m644 "$patchdir/wifi73.patch" "$wifi/build/990-sr1010-wifi73.patch"
 install -m644 "$patchdir/ath9k.patch" "$wifi/ath9k/990-sr1010-gpio.patch"
 install -m644 "$patchdir/rtl8723bs.patch" "$wifi/rtl/990-sr1010-aes-api.patch"
 install -m644 "$patchdir/b43-blockio.patch" target/linux/zte/patches-7.3/991-sr1010-b43-blockio.patch

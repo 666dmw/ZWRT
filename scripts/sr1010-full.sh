@@ -11,7 +11,8 @@ required=(luci-theme-argon luci-app-lxc lxc luci-app-dae dae nlbwmon zte-fwslot 
 # three failing mac80211 drivers. Do not allow a fix to drop their selection.
 checks=(usb-net-qmi-wwan-fibocom usb-net-qmi-wwan-quectel oaf ovpn-backports
   v4l2loopback jool-netfilter dahdi dahdi-dummy ipt-rtpengine nat46 r8101
-  usb-net-rtl8152-vendor mac80211 ath9k rtl8723bs b43 ipt-lua ipt-account)
+  usb-net-rtl8152-vendor mac80211 ath9k rtl8723bs b43 ipt-lua ipt-account
+  carl9170 iwlwifi nf-nathelper-rtsp oslec dahdi-echocan-oslec)
 check_image() {
   local dir=bin/targets/zte/zx279133 name
   shopt -s nullglob
@@ -208,17 +209,6 @@ fi
 # Keep collecting independent failures, but never ignore a module error.
 # Preserve the first failing logs; a second serial make used to overwrite them.
 if ! make -k -j"$jobs" BUILD_LOG=1; then
-  mkdir -p "$base/failed-packages"
-  if [[ -s logs/package/error.txt ]]; then
-    cat logs/package/error.txt
-    while read -r pkg; do
-      [[ $pkg == package/* && $pkg != *..* && -d logs/$pkg ]] || continue
-      cp -R --parents "logs/$pkg" "$base/failed-packages/"
-      find "logs/$pkg" -name '*compile.txt' -exec \
-        grep -HE -A2 '(^ERROR: |^Package .* is missing dependencies|: (fatal )?error: |^make.*\*\*\*)' {} + |
-        cut -c1-420 | sed -n '1,22p' || true
-    done < <(awk '$1=="ERROR:" {print $2}' logs/package/error.txt | sort -u)
-  fi
   exit 1
 fi
 grep -F "$version" build_dir/target-*/root-*/etc/openwrt_release

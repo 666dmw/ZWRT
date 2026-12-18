@@ -1,0 +1,41 @@
+name: SR1010 ARM64 module check
+on:
+  push:
+    branches: [ci/sr1010-linux73-check]
+permissions:
+  contents: read
+jobs:
+  kbuild:
+    if: github.repository == '666dmw/ZWRT'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zwrt
+          persist-credentials: false
+      - name: Prepare Ubuntu build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends $(cat zwrt/scripts/sr1010-ubuntu.txt)
+      - name: Resolve and check Full Dual configuration with every kmod
+        env:
+          UPSTREAM_REV: 83c8ddbd37027fe3930b9069ce08999819cb94e4
+        run: |
+          mkdir -p configs
+          cp zwrt/configs/full.config configs/
+          bash zwrt/scripts/sr1010-full.sh configure 2>&1 | tee configure.log
+          grep -F oslec zwrt/tmp/.packagedeps
+      - name: Compile affected ARM64 objects against Linux 7.3.9
+        if: ${{ !cancelled() }}
+        run: bash zwrt/scripts/test-affected-objects.sh 2>&1 | tee test-objects.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: module-check
+          retention-days: 2
+          path: |
+            configure.log
+            test-objects.log
+            revisions.txt
+            bp/.config
