@@ -1,0 +1,32 @@
+name: SR1010 wireless ARM64 check
+on:
+  push:
+    branches: [ci/sr1010-wifi-check]
+permissions:
+  contents: read
+jobs:
+  wifi:
+    if: github.repository == '666dmw/ZWRT'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install kernel build prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev libncurses-dev zstd xz-utils curl patch
+      - name: Build cfg80211, mac80211 and the Intel wireless stack on ARM64
+        run: bash scripts/sr1010-wifi-check.sh 2>&1 | tee wifi-check.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: sr1010-wireless-diagnostics
+          retention-days: 2
+          path: |
+            wifi.config
+            wifi-check.log
