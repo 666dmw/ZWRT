@@ -84,9 +84,27 @@ while read -r kind feed url; do
   [[ "$url" != *'^'* || "${url##*^}" == "$actual" ]] || exit 1
 done < feeds.conf.default
 # The full kmod feed includes packages outside the default SR1010 image.
-# Linux 7.3 builds polynomial under lib/math, and platform_driver has .remove.
-# Scope compatibility edits to this build checkout and this kernel series.
-if grep -qx 'KERNEL_PATCHVER:=7.3' target/linux/zte/Makefile; then
+# The sync job brings in fxfall/ZWRT #294 (IIO, network drivers, DMA-BUF,
+# polynomial and other Linux 7.3 fixes). Check the dependency before the long build.
+if grep -Fqx 'KERNEL_PATCHVER:=7.3' target/linux/zte/Makefile; then
+  sed -n '/^define KernelPackage\/iio-bme680$/,/^endef$/p' package/kernel/linux/modules/iio.mk |
+    grep -F '+kmod-industrialio-triggered-buffer' || {
+      echo '::error::Sync fxfall/ZWRT next with the BME680 fix from #294 before building'
+      exit 1
+    }
+
+  # ZTE supplies tun.ko from kmod-npu-tun. The package ordering code needs
+  # the real provider name when building from an empty staging directory (#305).
+  sed -i 's/DEPENDS:=+kmod-tun +kmod-vhost$/DEPENDS:=+TARGET_zte:kmod-npu-tun +!TARGET_zte:kmod-tun +kmod-vhost/' \
+    package/kernel/linux/modules/virt.mk
+
+  # Apply to the pinned netatop module, never to the userspace daemon.
+  netatop=feeds/packages/admin/netatop
+  if grep -Fqx 'PKG_VERSION:=3.1' "$netatop/Makefile" &&
+     ! grep -qsE '^-.*strncpy\(tip->command' "$netatop"/patches/*.patch; then
+    install -Dm644 scripts/sr1010-netatop.patch "$netatop/patches/995-sr1010-kernel-string.patch"
+  fi
+
   # Use the newer PF_RING driver and its matching patches without moving
   # the pinned packages feed. 8.6.1 predates netif_get_flags and sockaddr_unsized.
   pf_rev=818a306b3f4805c442aa5dab9d0a35ff508dc15d
@@ -97,7 +115,6 @@ if grep -qx 'KERNEL_PATCHVER:=7.3' target/linux/zte/Makefile; then
   grep -Fx 'PKG_VERSION:=9.4.0' package/local/libpfring/Makefile
   if [[ -L package/feeds/packages/libpfring ]]; then unlink package/feeds/packages/libpfring; fi
   echo "immortalwrt/packages:libs/libpfring $pf_rev" >> "$base/revisions.txt"
-  sed -i 's|/lib/polynomial\.ko|/lib/math/polynomial.ko|g' package/kernel/linux/modules/hwmon.mk
   sed -i 's/\.remove_new[[:space:]]*=[[:space:]]*ubootenv_remove,/.remove = ubootenv_remove,/' \
     package/kernel/ubootenv-nvram/src/ubootenv-nvram.c
 fi
@@ -146,7 +163,7 @@ make -j6 download || make -j1 V=s download
 if ! make -k -j"$jobs" BUILD_LOG=1; then
   if [[ -d logs/package ]]; then
     find logs/package -type f -name '*compile.txt' -exec \
-      grep -HE '(^ERROR: |: (fatal )?error: |^make.*\*\*\*)' {} + | tail -n 100 || true
+      grep -HE -A4 '(^ERROR: |^Package .* is missing dependencies|: (fatal )?error: |^make.*\*\*\*)' {} + | cut -c1-500 | tail -n 200 || true
   fi
   make -j1 V=s
 fi

@@ -1,0 +1,25 @@
+Subject: [PATCH] netatop: copy and pad fixed-width command field on Linux 7.3
+
+The kernel no longer declares strncpy. Preserve all COMLEN bytes for the
+userspace reader, including zero padding for shorter task names.
+
+--- a/module/netatop.c
++++ b/module/netatop.c
+@@ -89,6 +89,7 @@
+ #include <linux/sched.h>
+ #include <linux/skbuff.h>
+ #include <linux/types.h>
++#include <linux/string.h>
+ #include <linux/file.h>
+ #include <linux/kthread.h>
+ #include <linux/seq_file.h>
+@@ -994,7 +995,8 @@
+ 		tip->btime++;
+ #endif
+ 
+-	strncpy(tip->command, current->comm, COMLEN);
++	memcpy_and_pad(tip->command, sizeof(tip->command), current->comm,
++		       strnlen(current->comm, sizeof(current->comm)), 0);
+ 
+ 	return tip;
+ }

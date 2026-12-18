@@ -7,6 +7,8 @@ on:
       - .github/workflows/sr1010-full.yml
       - configs/full.config
       - scripts/sr1010-full.sh
+      - scripts/sr1010-netatop.patch
+      - package/kernel/linux/modules/002-zte-7.3.mk
   workflow_dispatch: {}
   schedule:
     - cron: 23 21 * * *
@@ -65,7 +67,9 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext gcc-multilib g++-multilib git gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd ca-certificates python3-setuptools libtool-bin python3-venv zip bc openssl xz-utils jq dwarves libdw-dev libzstd-dev libcap-dev libseccomp-dev
           df -h .
-      - uses: actions/cache@v4
+      - name: Restore compiler cache and downloads
+        id: restore
+        uses: actions/cache/restore@v4
         with:
           path: |-
             zwrt/.ccache
@@ -75,11 +79,32 @@ jobs:
             sr1010-full-${{ hashFiles('zwrt/configs/full.config') }}-
             sr1010-full-
       - name: Configure SR1010 dual slot and build
+        id: firmware
+        env:
+          RESTORED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
         run: |-
+          echo "Restored cache: ${RESTORED_KEY:-none}"
           set -euo pipefail
           mkdir -p configs
           cp zwrt/configs/full.config configs/
           bash zwrt/scripts/sr1010-full.sh 2>&1 | tee build.log
+      # Keep reusable inputs after a normal compile failure. Never cache
+      # build_dir, staging_dir, signing keys or generated packages.
+      - name: Report cache usage
+        if: ${{ !cancelled() && steps.firmware.outcome != 'skipped' }}
+        continue-on-error: true
+        run: |
+          du -sh zwrt/.ccache zwrt/dl || true
+          CCACHE_DIR="$GITHUB_WORKSPACE/zwrt/.ccache" ccache --show-stats
+      - name: Save compiler cache and downloads on success or failure
+        if: ${{ !cancelled() && (steps.firmware.outcome == 'success' || steps.firmware.outcome == 'failure') && steps.restore.outputs.cache-primary-key != '' && steps.restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |-
+            zwrt/.ccache
+            zwrt/dl
+          key: ${{ steps.restore.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -88,6 +113,9 @@ jobs:
             build.log
             options.txt
             revisions.txt
+            zwrt/logs/package/kernel/linux/compile.txt
+            zwrt/logs/package/feeds/packages/netatop/compile.txt
+            zwrt/logs/package/error.txt
           retention-days: 3
       - uses: actions/upload-artifact@v4
         with:
