@@ -130,3 +130,21 @@
  }
 
  #define IWL_TRANS_TOP_FOLLOWER_WAIT	180 /* ms */
+--- a/include/linux/overflow.h
++++ b/include/linux/overflow.h
+@@ -1,4 +1,10 @@
+ /* SPDX-License-Identifier: GPL-2.0 OR MIT */
++#include <linux/version.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
++/* Native slab.h requires the matching flexible array counter helpers. */
++#include_next <linux/overflow.h>
++#else
++
+ #ifndef __LINUX_OVERFLOW_H
+ #define __LINUX_OVERFLOW_H
+
+@@ -541,3 +547,4 @@
+ 						__must_be_array((name)->array))
+
+ #endif /* __LINUX_OVERFLOW_H */
++#endif /* use the backported overflow helpers */

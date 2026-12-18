@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev libncurses-dev zstd xz-utils curl patch
-      - name: Build cfg80211, mac80211 and the Intel wireless stack on ARM64
+      - name: Reproduce wlcore regression and compile selected ARM64 backports modules
         run: bash scripts/sr1010-wifi-check.sh 2>&1 | tee wifi-check.log
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -30,3 +30,5 @@ jobs:
           path: |
             wifi.config
             wifi-check.log
+            wifi-before.log
+            wifi-modules.order
