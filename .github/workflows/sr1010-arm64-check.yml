@@ -9,6 +9,9 @@ jobs:
     if: github.repository == '666dmw/ZWRT'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,6 +29,12 @@ jobs:
           cp zwrt/configs/full.config configs/
           bash zwrt/scripts/sr1010-full.sh configure 2>&1 | tee configure.log
           grep -F oslec zwrt/tmp/.packagedeps
+          grep -F 'dahdi-linux/compile' zwrt/tmp/.packagedeps | grep -F 'telephony/oslec/compile'
+          if grep -F 'recursive dependency detected' configure.log; then exit 1; fi
+          cd zwrt
+          bash scripts/sr1010-cache.sh keys
+          make -s --no-print-directory val.TOOLCHAIN_DIR
+          make -s --no-print-directory val.tools_enabled
       - name: Compile affected ARM64 objects against Linux 7.3.9
         if: ${{ !cancelled() }}
         run: bash zwrt/scripts/test-affected-objects.sh 2>&1 | tee test-objects.log
@@ -38,4 +47,5 @@ jobs:
             configure.log
             test-objects.log
             revisions.txt
+            zwrt/tmp/.config-package.in
             bp/.config

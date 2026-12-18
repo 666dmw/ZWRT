@@ -5,6 +5,10 @@ set -euo pipefail
 export LC_ALL=C
 patchdir=scripts/sr1010-kmods
 report=$1
+# Keep the dependency generator local to this disposable SR1010 build.
+if ! grep -Fq 'my $negation;' scripts/package-metadata.pl; then
+  patch -p1 --batch --forward < "$patchdir/metadata.patch"
+fi
 overlay_feed() {
   local feed=$1 expected=$2 rev=$3
   shift 3

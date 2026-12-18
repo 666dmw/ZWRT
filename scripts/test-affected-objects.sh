@@ -48,11 +48,12 @@ dahdi(){
   fetch dahdi b1344d61b86f68ae3fb774b76657216c6bf3cca89e04bfc6c93dbefccc88c654 https://github.com/asterisk/dahdi-linux/releases/download/v3.4.0/dahdi-linux-3.4.0.tar.gz https://sources.openwrt.org/dahdi-linux-3.4.0.tar.gz
   apply_series dahdi "$t/libs/dahdi-linux/patches"
   install -Dm644 "$t/libs/dahdi-linux/files/oslec.h" dahdi/drivers/staging/echo/oslec.h
-  buildobj dahdi/drivers/dahdi DAHDI_INCLUDE="$root/dahdi/include" dahdi_echocan_oslec.o dahdi_dummy.o
+  buildobj dahdi/drivers/dahdi DAHDI_BUILD_ALL=m DAHDI_INCLUDE="$root/dahdi/include" dahdi_echocan_oslec.o dahdi_dummy.o
 }
 oaf(){
   fetch oaf 336148a035bbf3c18ee2b390fa77a3f139b3c9cdc80d276f946c4f136cd89360 https://codeload.github.com/destan19/OpenAppFilter/tar.gz/569f93bfd56afc3ae8c21f13fc973926ff6629a5
   printf 'include %s/scripts/sr1010-kmods/oaf.mk\nall:\n\t$(SR1010/PrepareOAF)\n' "$z" | make -f - TOPDIR="$z" PKG_BUILD_DIR="$root/oaf"
+  grep -F 'cJSON_CreateNull(void)' oaf/oaf/src/cJSON.c
   buildobj oaf/oaf/src oaf.o
 }
 ovpn(){
@@ -81,8 +82,16 @@ wifi(){
   touch bp/.config
   make -C bp allmodconfig
   make -C bp backport-include/backport/autoconf.h
+  # allmodconfig does not select B43 debugfs on this test kernel.
+  # Compile it as a module with the same bus and debug options it requires.
+  grep '^CPTCFG_B43' bp/.config || true
+  for sym in B43_BCMA B43_SSB B43_DEBUG; do
+    if ! grep -q "^#define CPTCFG_$sym " bp/backport-include/backport/autoconf.h; then
+      echo "#define CPTCFG_$sym 1" >> bp/backport-include/backport/autoconf.h
+    fi
+  done
   local d=drivers/net/wireless
-  buildobj bp --eval '-include $(BACKPORT_DIR)/.config' net/mac80211/trace.o "$d/intel/iwlwifi/dvm/main.o" "$d/intel/iwlwifi/pcie/gen1_2/trans.o" "$d/ath/carl9170/debug.o" "$d/broadcom/b43/debugfs.o" "$d/broadcom/b43legacy/debugfs.o" "$d/ti/wl1251/acx.o"
+  buildobj bp CPTCFG_B43=m CPTCFG_B43_DEBUG=y CPTCFG_B43_BCMA=y CPTCFG_B43_SSB=y --eval '-include $(BACKPORT_DIR)/.config' net/mac80211/trace.o "$d/intel/iwlwifi/dvm/main.o" "$d/intel/iwlwifi/pcie/gen1_2/trans.o" "$d/ath/carl9170/debug.o" "$d/broadcom/b43/debugfs.o" "$d/broadcom/b43legacy/debugfs.o" "$d/ti/wl1251/acx.o"
 }
 failed=()
 for group in oslec dahdi oaf ovpn rtsp wifi; do

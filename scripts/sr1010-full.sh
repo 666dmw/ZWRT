@@ -7,8 +7,7 @@ version="r${GITHUB_RUN_ID}-${rev:0:10}"
 base=$(pwd)
 out=$base/artifacts
 required=(luci-theme-argon luci-app-lxc lxc luci-app-dae dae nlbwmon zte-fwslot zte-sr1010-shared-overlay luci-app-zte-fwslot kmod-zte-npu kmod-zte-fnoffload kmod-zte-rtl8372n luci-app-zte-sqm luci-app-cpufreq luci-app-zte-mesh luci-app-flowproxy mwan3 luci-app-mwan3 luci-app-upnp luci-app-ddns luci-app-nlbwmon iperf3 smartdns luci-app-smartdns luci-app-waninfo luci-app-wol luci-app-wechatpush luci-app-netspeedtest luci-app-xlnetacc zram-swap kmod-zram fwupdate luci-app-fwupdate)
-# One or more APKs for every source which failed in run 6, including all
-# three failing mac80211 drivers. Do not allow a fix to drop their selection.
+# Check selection and the signed index for the modules affected in runs 6 and 7.
 checks=(usb-net-qmi-wwan-fibocom usb-net-qmi-wwan-quectel oaf ovpn-backports
   v4l2loopback jool-netfilter dahdi dahdi-dummy ipt-rtpengine nat46 r8101
   usb-net-rtl8152-vendor mac80211 ath9k rtl8723bs b43 ipt-lua ipt-account
@@ -206,10 +205,8 @@ unset IGNORE_ERRORS
 if [[ $phase == all ]]; then
   make -j6 download || make -j1 V=s download
 fi
-# Keep collecting independent failures, but never ignore a module error.
-# Preserve the first failing logs; a second serial make used to overwrite them.
-if ! make -k -j"$jobs" BUILD_LOG=1; then
-  exit 1
-fi
+# Keep compiling independent packages. A nonzero result still blocks publication.
+# The workflow collects diagnostics separately, without retrying or truncating.
+make -k -j"$jobs" BUILD_LOG=1
 grep -F "$version" build_dir/target-*/root-*/etc/openwrt_release
 check_image
