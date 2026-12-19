@@ -8892,7 +8892,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
   *   - Extended bucket >= 96 (PLCR 2100..4095, off11 = plcr_id - 2048):
 --- a/drivers/net/ethernet/zte/zx279133-woe.c
 +++ b/drivers/net/ethernet/zte/zx279133-woe.c
-@@ -475,7 +475,7 @@
+@@ -483,7 +483,7 @@
  	/*
  	 * OEM np.ko:woeRxSetupMT7915 (0x1c0dc): keep BIT(1) rxd_swap_en |
  	 * BIT(0) dmad_swap_en enabled so RXQM byte-swaps MT7916 LE 16B RXDMAD
