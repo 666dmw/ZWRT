@@ -265,7 +265,7 @@ function ensureCss() {
 	var link = document.createElement('link');
 	link.id = CSS_ID;
 	link.rel = 'stylesheet';
-	link.href = L.resource('zte-mesh/zte-mesh.css') + '?v=3.0.0-r6';
+	link.href = L.resource('zte-mesh/zte-mesh.css') + '?v=3.0.0-r7';
 	document.head.appendChild(link);
 }
 
@@ -779,7 +779,7 @@ function renderMeshTopologySvg(nodes, onSelectNode) {
 				height: 26,
 				preserveAspectRatio: 'xMidYMid meet'
 			});
-			var isZteNode = (n.proto === 'zte-1905' || (n.vendor && /zte/i.test(n.vendor)) || (n.model && /zte|sr1010|sr7015|g7615|f7615|g7715/i.test(n.model)));
+			var isZteNode = (n.proto === 'zte-1905' || (n.vendor && /zte/i.test(n.vendor)) || (n.model && /zte|sr1010|sr7015|g7615|f7615|g7715|g100/i.test(n.model)));
 			var initRouter = resolveRouterInitialIcon(n, isZteNode);
 			setSvgImageHref(iconImg, initRouter.src, initRouter.fallback);
 			pendingIcons.push({ el: iconImg, mac: n.al_mac || n.br_mac || '', opts: { isRouter: true }, isZte: isZteNode, fallback: initRouter.fallback });

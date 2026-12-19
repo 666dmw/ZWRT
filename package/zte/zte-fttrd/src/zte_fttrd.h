@@ -36,15 +36,33 @@
 #define FTTR_EQD_ADJ_2X		1U
 /* Receiver tuning: samples in ms, errors tolerated in a sample, pause between runs */
 #define FTTR_TUNE_SAMPLE_MS	120U
-#define FTTR_TUNE_VERIFY_MS	250U
+#define FTTR_TUNE_VERIFY_MS	450U
 #define FTTR_TUNE_WATCH_MS	60U
 #define FTTR_TUNE_MAX_ERRORS	2U
 #define FTTR_TUNE_BAD_TICKS	3U
+#define FTTR_BIP_BURST_THRESH	4U
+#define FTTR_RELOCK_CLEAN_SEC	60LL
+#define FTTR_RELOCK_MIN_SEC	30LL
+#define FTTR_RELOCK_MAX_SEC	600LL
 #define FTTR_LOST_BURST_WEIGHT	8U	/* BIP errors a lost burst counts for */
 #define FTTR_MAX_RELOCKS	3U
 #define FTTR_RELOCK_MS		300U
 #define FTTR_TUNE_MIN_SEC	30LL
 #define FTTR_TUNE_MAX_SEC	600LL
+
+/* Kernel laser lease (433-mfd-zx279201): while the laser is on, renew
+ * periodically so a stuck or stopped daemon triggers kernel shutoff.
+ */
+#define FTTR_LASER_LEASE_MS	5000U
+#define FTTR_LASER_LEASE_FEED_MS	1000
+#define FTTR_LASER_LEASE_GAP_MS	500LL
+
+enum fttr_lease_state {
+	FTTR_LEASE_IDLE = 0,
+	FTTR_LEASE_ARMED,
+	FTTR_LEASE_UNSUPPORTED,
+	FTTR_LEASE_ERROR,
+};
 
 /* ZX279201 /dev/peripheral ioctl ABI (matches drivers/mfd/zx279201.c) */
 #define ZX201_IOC_READ		0x35
@@ -261,10 +279,26 @@ struct fttr_ctx {
 	uint32_t poll_tick;
 	bool dba_active;
 	bool urx_2x;		/* 1.244G upstream received with 2x oversampling */
+	bool bip_watch_valid;
+	uint32_t bip_watch_prev;
+	uint32_t bip_watch_prev_sop;
+	uint32_t bip_watch_prev_frm;
+	uint32_t bip_watch_last_delta;
+	uint32_t bip_watch_total;
+	uint32_t bip_watch_online;
+	int64_t bip_clean_since_mono;
 	uint8_t us_bad_ticks;	/* consecutive polls with upstream errors */
 	uint8_t relocks;	/* laser restarts in a row without a clean signal */
+	int64_t relock_mono;	/* last relock timestamp */
+	int64_t relock_wait;	/* exponential backoff between relocks */
+	bool relight_pending;	/* non-blocking relock/recovery laser-off window */
 	int64_t tune_mono;	/* last run of the receiver tuning */
 	int64_t tune_wait;	/* seconds before the next one */
+	enum fttr_lease_state lease_state;
+	int64_t lease_fed_ms;
+	int lease_err;
+	bool lease_lost;
+	uint32_t lease_forced;
 	struct fttr_cfg cfg;
 	struct ux3326_ctx bosa;
 	struct fttr_onu onus[FTTR_MAX_ONUS];
@@ -285,6 +319,10 @@ int zx201_reg_write(struct fttr_ctx *ctx, uint32_t reg, uint32_t val);
 int zx201_olt_diag(void);
 int zx201_olt_hw_init(struct fttr_ctx *ctx);
 int zx201_olt_set_laser(struct fttr_ctx *ctx, bool on);
+void zx201_laser_lease_feed(struct fttr_ctx *ctx);
+void zx201_olt_laser_lease_lost(struct fttr_ctx *ctx);
+void zx201_olt_relight_complete(struct fttr_ctx *ctx);
+const char *zx201_laser_lease_name(const struct fttr_ctx *ctx);
 bool zx201_olt_poll_ploam_and_ranging(struct fttr_ctx *ctx);
 int zx201_olt_isolate_onu(struct fttr_ctx *ctx, uint8_t onu_id, bool isolate);
 int zx201_olt_reboot_onu(struct fttr_ctx *ctx, uint8_t onu_id);
@@ -301,5 +339,6 @@ void omci_olt_close(struct fttr_ctx *ctx);
 /* zte_fttrd.c */
 void fttr_sync_datapath_sysfs(struct fttr_ctx *ctx, bool force);
 void fttr_flush_onu_datapath(uint8_t onu_id);
+void fttr_schedule_relight(struct fttr_ctx *ctx, int delay_ms);
 
 #endif /* ZTE_FTTRD_H */
